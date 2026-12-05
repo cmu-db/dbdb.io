@@ -6,6 +6,10 @@ NOT the Attribute slug (e.g. 'license').  The query in enrich_system.handle()
 must filter by sv_field__in=<sv-field-names> — the keys of M2M_ATTR_SLUGS —
 not by the dict values, which are Attribute slugs used later for option lookups.
 """
+import os
+import shutil
+import subprocess
+import tempfile
 from io import StringIO
 from unittest.mock import patch
 
@@ -24,6 +28,7 @@ from dbdb.core.management.commands.enrich_organization import (
 )
 from dbdb.core.models import Attribute, AttributeOption, CitationUrl, CitationUrlContent, Organization, System, SystemVersion
 from dbdb.core.utils.enrichment.base import BaseEnricher
+from dbdb.core.utils.repository import get_repo_start_year
 from dbdb.core.utils.versions import clone_system_version
 
 User = get_user_model()
@@ -628,3 +633,110 @@ class EnrichSystemKeywordLookupTestCase(TestCase):
     def test_unknown_id_raises(self):
         with self.assertRaisesMessage(CommandError, "No system found with keyword '999999'"):
             self._selected('999999')
+
+
+# ---------------------------------------------------------------------------
+# start_year from the source repository's first commit
+# ---------------------------------------------------------------------------
+
+def _git(cwd: str, *args: str, date: str | None = None) -> None:
+    env = {**os.environ, 'GIT_AUTHOR_NAME': 'RZA', 'GIT_AUTHOR_EMAIL': 'rza@example.com',
+           'GIT_COMMITTER_NAME': 'RZA', 'GIT_COMMITTER_EMAIL': 'rza@example.com'}
+    if date:
+        env['GIT_AUTHOR_DATE'] = env['GIT_COMMITTER_DATE'] = date
+    subprocess.run(['git', *args], cwd=cwd, env=env, check=True, capture_output=True)
+
+
+class GetRepoStartYearTestCase(TestCase):
+    """get_repo_start_year() reads the cached clone in DBDB_SOURCEREPO_DIRECTORY."""
+
+    URL = 'https://github.com/wutang/ghostface'
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        # Upstream repo with commits in 1993 and 1997
+        self.upstream = os.path.join(self.root, 'upstream')
+        os.makedirs(self.upstream)
+        _git(self.upstream, 'init', '-q')
+        _git(self.upstream, 'commit', '-q', '--allow-empty', '-m', 'Enter the Wu-Tang', date='1993-11-09T12:00:00')
+        _git(self.upstream, 'commit', '-q', '--allow-empty', '-m', 'Wu-Tang Forever', date='1997-06-03T12:00:00')
+        self.clone_root = os.path.join(self.root, 'clones')
+        self.cached = os.path.join(self.clone_root, 'wutang', 'ghostface')
+        os.makedirs(os.path.dirname(self.cached))
+
+    def _start_year(self):
+        with override_settings(DBDB_SOURCEREPO_DIRECTORY=self.clone_root):
+            return get_repo_start_year(self.URL)
+
+    def test_uses_cached_clone(self):
+        _git(self.clone_root, 'clone', '-q', self.upstream, self.cached)
+        self.assertEqual(self._start_year(), 1993)
+
+    def test_shallow_clone_returns_none(self):
+        _git(self.clone_root, 'clone', '-q', '--depth=1', f'file://{self.upstream}', self.cached)
+        self.assertIsNone(self._start_year())
+
+    def test_unknown_host_uses_cached_clone(self):
+        cached = os.path.join(self.clone_root, 'killah', 'priest')
+        _git(self.clone_root, 'clone', '-q', self.upstream, cached)
+        with override_settings(DBDB_SOURCEREPO_DIRECTORY=self.clone_root):
+            self.assertEqual(get_repo_start_year('https://git.example.com/killah/priest.git'), 1993)
+
+    def test_not_a_git_repo_returns_none(self):
+        with override_settings(DBDB_SOURCEREPO_DIRECTORY=self.clone_root):
+            self.assertIsNone(get_repo_start_year(f'file://{self.root}/missing'))
+
+
+class _NoLLMEnricher(MockEnricher):
+    def call_llm(self, *args, **kwargs):
+        raise AssertionError("LLM must not be called")
+
+
+@override_settings(DBDB_BOT_ACCOUNT='admin')
+class EnrichSystemStartYearFromGitTestCase(TestCase):
+
+    fixtures = _FIXTURES
+
+    def setUp(self):
+        self.system = System.objects.get(slug='sqlite')
+        self.current = SystemVersion.objects.get(system=self.system, is_current=True)
+        self.repo = CitationUrl.objects.create(url='https://github.com/wutang/ghostface',
+                                               status=CitationUrl.Status.VALID)
+        self.current.start_year = None
+        self.current.sourcerepo_url = self.repo
+        self.current.save(update_fields=['start_year', 'sourcerepo_url'])
+        self.cmd = EnrichSystemCommand(stdout=StringIO(), stderr=StringIO())
+
+    def _run(self, enricher, year, **overrides):
+        opts = _options(**{'mode': 'enrich', 'fields': 'start_year', 'start_year_from_git': True, **overrides})
+        with patch.object(BaseEnricher, 'create', return_value=enricher), \
+             patch('dbdb.core.management.commands.enrich_system.GitHubCollector'), \
+             patch('dbdb.core.management.commands.enrich_system.get_repo_start_year',
+                   return_value=year) as git_mock:
+            result = self.cmd._enrich_one(self.system, self.current, opts)
+        return result, git_mock
+
+    def test_git_year_saved_without_llm(self):
+        result, git_mock = self._run(_NoLLMEnricher({}), 1993)
+        self.assertTrue(result)
+        git_mock.assert_called_once_with(self.repo.url)
+        pending = self.system.pending_version()
+        self.assertEqual(pending.start_year, 1993)
+        self.assertIn(self.repo, pending.start_year_citations.all())
+        self.assertIn('git first commit', pending.comment)
+
+    def test_falls_back_to_llm_when_git_fails(self):
+        self._run(MockEnricher({'start_year': 2001, 'citations': []}), None)
+        self.assertEqual(self.system.pending_version().start_year, 2001)
+
+    def test_flag_off_does_not_touch_git(self):
+        _, git_mock = self._run(MockEnricher({'start_year': 2001, 'citations': []}), 1993,
+                                start_year_from_git=False)
+        git_mock.assert_not_called()
+        self.assertEqual(self.system.pending_version().start_year, 2001)
+
+    def test_dry_run_saves_nothing(self):
+        result, _ = self._run(_NoLLMEnricher({}), 1993, dry_run=True)
+        self.assertTrue(result)
+        self.assertIsNone(self.system.pending_version())
