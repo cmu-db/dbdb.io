@@ -12,7 +12,8 @@ CSV format:
     URL fields (creates/reuses a CitationUrl; any SystemVersion FK to CitationUrl):
       system_url, docs_url, blog_url, sourcerepo_url, wikipedia_url, twitter_url
 
-    Country field (2-char ISO code):
+    Country field (one ISO 3166-1 code or English name, e.g. "DE", "DEU",
+    "Germany"). Unknown values are reported and left unset:
       countries
 
     Text fields:
@@ -57,6 +58,7 @@ from django.core.files import File
 from django.core.management.base import CommandError
 from django.db import transaction
 from django.utils.text import slugify
+from django_countries import countries
 
 from django.db.models import Q
 
@@ -66,7 +68,7 @@ from dbdb.core.models import (
     SystemFeature, SystemVersion,
 )
 from dbdb.core.utils.citations import normalize_url, process_citation_url
-from dbdb.core.utils.repositories import GitHubCollector
+from dbdb.core.utils.repository import get_repo_start_year
 
 LOG = logging.getLogger(__name__)
 User = get_user_model()
@@ -134,6 +136,18 @@ def _resolve_attr_options(attr_slug: str, raw: str) -> tuple[list, list[str]]:
     return opts, unmatched
 
 
+def _resolve_country(raw: str) -> str:
+    """Return the ISO 3166-1 alpha-2 code for *raw*, or '' if it is not a country.
+
+    Accepts alpha-2, alpha-3 and numeric codes and English country names
+    (case-insensitive).
+    """
+    value = raw.strip()
+    if not value:
+        return ''
+    return countries.alpha2(value) or countries.by_name(value) or ''
+
+
 def _resolve_feature_options(feature: Feature, raw: str) -> tuple[list, list[str]]:
     """Split *raw* by comma and match each token to a FeatureOption of *feature* by value or slug.
 
@@ -185,19 +199,6 @@ def _get_or_create_org(name: str, *, dry_run: bool) -> 'Organization | None':
     if dry_run:
         return Organization(name=name, slug=slug)
     return Organization.objects.create(name=name, slug=slug)
-
-
-def _get_github_start_year(repo_url: str) -> int | None:
-    """Clone (or reuse) a GitHub repo and return the year of its first commit."""
-    try:
-        token = getattr(settings, 'GITHUB_API_TOKEN', None) or None
-        collector = GitHubCollector(token=token, delete_on_exit=False)
-        collector.clone_url(repo_url, all_branches=True, pull=False)
-        ts = collector.get_first_commit_timestamp()
-        return ts.year if ts else None
-    except Exception:
-        LOG.warning("Could not determine start year from %r", repo_url, exc_info=True)
-        return None
 
 
 def _get_or_create_citation(
@@ -452,13 +453,13 @@ class Command(DbdbBaseCommand):
         if 'github.com' in system_url_str.lower() and 'sourcerepo_url' not in cite_map:
             cite_map['sourcerepo_url'] = cite_map.get('system_url')
 
-        # If start_year is absent and the source repo is on GitHub, infer it from
+        # If start_year is absent and there is a source repo, infer it from
         # the first commit in the cloned repository.
         if 'start_year' not in field_values:
             sourcerepo_cite = cite_map.get('sourcerepo_url')
             sourcerepo_url_str = sourcerepo_cite.url if sourcerepo_cite else ''
-            if 'github.com' in sourcerepo_url_str.lower():
-                year = _get_github_start_year(sourcerepo_url_str)
+            if sourcerepo_url_str:
+                year = get_repo_start_year(sourcerepo_url_str)
                 if year:
                     field_values = {**field_values, 'start_year': str(year)}
                     self.stdout.write(f"  [{name}] inferred start_year={year} from first commit")
@@ -474,6 +475,16 @@ class Command(DbdbBaseCommand):
                         f"[{name}] '{field}': no AttributeOption match for {token!r}"
                     ))
                 attr_opts[field] = opts
+
+        # Resolve the country to a valid ISO 3166-1 alpha-2 code.
+        if field_values.get('countries', '').strip():
+            raw_country = field_values['countries']
+            country_code = _resolve_country(raw_country)
+            if not country_code:
+                self.stderr.write(self.style.ERROR(
+                    f"[{name}] 'countries': unknown country {raw_country.strip()!r}"
+                ))
+            field_values = {**field_values, 'countries': country_code}
 
         # Resolve Feature columns (header = Feature.slug) to FeatureOptions.
         feature_opts: dict[str, tuple[Feature, list]] = {}
@@ -552,8 +563,8 @@ class Command(DbdbBaseCommand):
                 **{f: cite_map[f] for f in _URL_FIELDS if f in cite_map},
             )
 
-            # countries: accept a single 2-char code.
-            country_code = field_values.get('countries', '').strip().upper()
+            # countries: already resolved to a valid code (or '') above.
+            country_code = field_values.get('countries', '')
             if country_code:
                 sv.countries = [country_code]
 
