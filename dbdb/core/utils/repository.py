@@ -92,6 +92,29 @@ def get_collector(citation_url: CitationUrl) -> RepoCollector:
     return cls(token=token)
 
 
+def get_repo_start_year(repo_url: str, *, pull: bool = False) -> int | None:
+    """Return the year of the earliest commit in the repository at *repo_url*.
+
+    Works for any git URL, regardless of host. Reuses the cached clone under
+    DBDB_SOURCEREPO_DIRECTORY when present (without fetching unless *pull* is
+    True); otherwise clones all branches. Returns None for shallow clones
+    (whose oldest commit is not the real first commit), URLs that are not git
+    repositories, or any other clone/read failure.
+    """
+    try:
+        collector = get_collector(CitationUrl(url=repo_url))
+        collector.clone_url(repo_url, all_branches=True, pull=pull)
+        if collector._repo.git.rev_parse('--is-shallow-repository').strip() == 'true':
+            LOG.warning("get_repo_start_year: clone of %r at %s is shallow; cannot determine first commit",
+                        repo_url, collector._repo_dir)
+            return None
+        ts = collector.get_first_commit_timestamp()
+        return ts.year if ts else None
+    except Exception:
+        LOG.warning("Could not determine start year from %r", repo_url, exc_info=True)
+        return None
+
+
 def fetch_snapshot_data(citation_url: CitationUrl, all_branches: bool = False) -> SnapshotData:
     """
     Given a CitationUrl instance, fetch repository statistics and return
