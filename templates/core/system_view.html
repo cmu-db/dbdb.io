@@ -255,7 +255,7 @@
         <div class="side-card">{% include 'components/_system_sys_sidebar.html' with title='Embeddings' systems=embeds limit=3 field='embeds' slug=system.slug %}</div>
     {% endif %}
     {% if hosted_by %}
-        <div class="side-card">{% include 'components/_system_sys_sidebar.html' with title='Hosted By' systems=hosted_by limit=3 %}</div>
+        <div class="side-card">{% include 'components/_system_sys_sidebar.html' with title='Hosted By' systems=hosted_by limit=3 field='hosted_by' slug=system.slug %}</div>
     {% endif %}
     {% if recommendations %}
         <div class="side-card">{% include 'components/_system_sys_sidebar.html' with title='People Also Viewed' systems=recommendations %}</div>
