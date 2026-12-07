@@ -38,12 +38,16 @@ class EnricherBaseCommand(DbdbBaseCommand):
     declare their entity-specific positional arguments.
     """
 
+    # Help text for the positional KEYWORD arguments; subclasses override it
+    # to describe how they match keywords
+    keywords_help = 'One or more slugs or name keywords to match'
+
     def add_arguments(self, parser):
         super().add_arguments(parser)
         from dbdb.core.utils.enrichment import BaseEnricher
         enricher_choices = sorted(BaseEnricher._get_registry())
         parser.add_argument('keywords', nargs='*', metavar='KEYWORD',
-                            help='One or more slugs or name keywords to match')
+                            help=self.keywords_help)
         parser.add_argument('--dry-run', action='store_true',
                             help='Show what would be filled without saving')
         parser.add_argument('--fields', default=None,
@@ -59,6 +63,9 @@ class EnricherBaseCommand(DbdbBaseCommand):
                             help='Re-fetch a URL only if cached content is older than N days (default: 7)')
         parser.add_argument('--skip-field', action='append', default=[], metavar='FIELD',
                             help='Exclude a field from enrichment (may be repeated)')
+        parser.add_argument('--force-field', action='append', default=[], metavar='FIELD',
+                            help='Include FIELD in the enrichment request even if already '
+                                 'populated, to try to get a better value (may be repeated)')
         parser.add_argument('--skip-spamcheck', action='store_true',
                             help='Disable spam checking when retrieving URLs')
         parser.add_argument('--skip-errors', action='store_true',

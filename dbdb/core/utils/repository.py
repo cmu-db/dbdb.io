@@ -92,7 +92,30 @@ def get_collector(citation_url: CitationUrl) -> RepoCollector:
     return cls(token=token)
 
 
-def fetch_snapshot_data(citation_url: CitationUrl) -> SnapshotData:
+def get_repo_start_year(repo_url: str, *, pull: bool = False) -> int | None:
+    """Return the year of the earliest commit in the repository at *repo_url*.
+
+    Works for any git URL, regardless of host. Reuses the cached clone under
+    DBDB_SOURCEREPO_DIRECTORY when present (without fetching unless *pull* is
+    True); otherwise clones all branches. Returns None for shallow clones
+    (whose oldest commit is not the real first commit), URLs that are not git
+    repositories, or any other clone/read failure.
+    """
+    try:
+        collector = get_collector(CitationUrl(url=repo_url))
+        collector.clone_url(repo_url, all_branches=True, pull=pull)
+        if collector._repo.git.rev_parse('--is-shallow-repository').strip() == 'true':
+            LOG.warning("get_repo_start_year: clone of %r at %s is shallow; cannot determine first commit",
+                        repo_url, collector._repo_dir)
+            return None
+        ts = collector.get_first_commit_timestamp()
+        return ts.year if ts else None
+    except Exception:
+        LOG.warning("Could not determine start year from %r", repo_url, exc_info=True)
+        return None
+
+
+def fetch_snapshot_data(citation_url: CitationUrl, all_branches: bool = False) -> SnapshotData:
     """
     Given a CitationUrl instance, fetch repository statistics and return
     a SnapshotData whose fields map directly onto RepositorySnapshot fields.
@@ -103,12 +126,14 @@ def fetch_snapshot_data(citation_url: CitationUrl) -> SnapshotData:
     host = detect_host(citation_url.url)
     if host is None:
         raise ValueError(f"Unsupported repository host: {citation_url.url}")
-    return get_collector(citation_url).get_metadata(citation_url.url)
+    return get_collector(citation_url).get_metadata(citation_url.url, all_branches=all_branches)
 
 
 def scan_coding_agents(
     citation_url: CitationUrl,
     branch: str | None = None,
+    since_hash: str | None = None,
+    all_branches: bool = False,
 ) -> dict:
     """Scan a repository for AI coding-agent co-authorship.
 
@@ -124,8 +149,8 @@ def scan_coding_agents(
         return {}
 
     collector = get_collector(citation_url)
-    collector.clone_url(citation_url.url, all_branches=(branch is None))
-    agent_commits = collector.get_coding_agent_commits(branch)
+    collector.clone_url(citation_url.url, all_branches=all_branches)
+    agent_commits = collector.get_coding_agent_commits(branch, since_hash=since_hash, all_branches=all_branches)
 
     result = {}
     for agent, hexsha in agent_commits.items():
@@ -139,6 +164,37 @@ def scan_coding_agents(
             agent_citation = None
         result[agent] = agent_citation
     return result
+
+
+def scan_first_coding_agent(
+    citation_url: CitationUrl,
+    since: datetime | None = None,
+) -> 'tuple[datetime, str, str] | None':
+    """Return (timestamp, agent_name, hexsha) for the earliest agent commit, or None.
+
+    Clones (or reuses an existing clone of) citation_url and delegates to
+    get_first_coding_agent_commit(). Falls back to GenericGitCollector for
+    unrecognised hosts.
+
+    Args:
+        since: If given, commits older than this date are not traversed.
+    """
+    collector = get_collector(citation_url)
+    collector.clone_url(citation_url.url)
+    return collector.get_first_coding_agent_commit(since=since)
+
+
+def scan_coding_agent_stats(
+    citation_url: CitationUrl,
+    since: datetime | None = None,
+) -> 'tuple[int, dict]':
+    """Return (commits_examined, {agent: (count, first_dt, hexsha)}) for citation_url.
+
+    Falls back to GenericGitCollector for unrecognised hosts.
+    """
+    collector = get_collector(citation_url)
+    collector.clone_url(citation_url.url)
+    return collector.get_coding_agent_stats(since=since)
 
 
 def check_abandoned(system:System, *, inactivity_days: int = 1095) -> bool:

@@ -1,3 +1,4 @@
+import csv
 import datetime
 import logging
 import time
@@ -51,9 +52,23 @@ class Command(DbdbBaseCommand):
             '--no-agents', action='store_true',
             help='Skip coding-agent co-authorship scan after each snapshot.')
         parser.add_argument(
+            '--full-scan', action='store_true',
+            help='Force a full commit history scan for coding agents, ignoring the last snapshot commit hash.')
+        parser.add_argument(
+            '--all-branches', action='store_true',
+            help='Scan all branches instead of only the default branch.')
+        parser.add_argument(
             '--check-resurrection', action='store_true',
             help='Scan systems tagged "Abandoned" for signs of recent activity and '
                  'create a pending SystemVersion for admin review if any is found.')
+        parser.add_argument(
+            '--find-first-agent', action='store_true',
+            help='Scan repos for the earliest commit that uses a coding agent and '
+                 'print the results as CSV. Processes all repos (enabled and disabled). '
+                 'Does not write to the database.')
+        parser.add_argument(
+            '--since', type=str, default=None, metavar='YYYY-MM-DD',
+            help='Used with --find-first-agent: do not traverse commits older than this date.')
         return
 
     def handle(self, *args, **options):
@@ -75,6 +90,17 @@ class Command(DbdbBaseCommand):
                     Q(system__name__icontains=keyword) |
                     Q(sourcerepo_url__url__icontains=keyword)
                 )
+
+        if options['find_first_agent']:
+            since = None
+            if options['since']:
+                try:
+                    since = datetime.datetime.strptime(options['since'], '%Y-%m-%d').replace(tzinfo=datetime.timezone.utc)
+                except ValueError:
+                    self.stderr.write(f"Invalid --since date: {options['since']!r} (expected YYYY-MM-DD)")
+                    return
+            self._run_find_first_agent(versions, since=since, limit=options['limit'])
+            return
 
         check_older_days = options['check_last_commit_older']
         if check_older_days is not None:
@@ -98,12 +124,26 @@ class Command(DbdbBaseCommand):
             )
 
         ignore_days = options['ignore_last_checked']
+        if ignore_days is not None:
+            cutoff = timezone.now() - datetime.timedelta(days=ignore_days)
+            recently_checked_ids = (
+                RepositoryInfo.objects
+                .filter(last_snapshot__gte=cutoff)
+                .values_list('sourcerepo_url_id', flat=True)
+            )
+            versions = versions.exclude(sourcerepo_url_id__in=recently_checked_ids)
+            LOG.debug(
+                "--ignore-last-checked=%d: excluding repos scanned since %s",
+                ignore_days, cutoff.date(),
+            )
         sleep_secs = options['sleep']
         limit = options['limit']
         do_check_abandoned = options['check_abandoned']
         do_resurrection = options['check_resurrection']
         no_collect = options['no_collect']
         no_agents = options['no_agents']
+        full_scan = options['full_scan']
+        all_branches = options['all_branches']
         inactivity_days = settings.REPOSITORY_INACTIVITY_DAYS
 
         # When --check-resurrection is the only active flag, skip snapshot
@@ -167,16 +207,6 @@ class Command(DbdbBaseCommand):
             if resurrection_only:
                 continue
 
-            if ignore_days is not None and repo_info.last_snapshot is not None:
-                age = timezone.now() - repo_info.last_snapshot
-                if age.days < ignore_days:
-                    LOG.debug(
-                        "Skipping recently checked repo (%d days ago): %s",
-                        age.days, citation.url,
-                    )
-                    skipped += 1
-                    continue
-
             if sleep_secs > 0 and not first:
                 LOG.debug("Sleeping %d seconds before next repo...", sleep_secs)
                 time.sleep(sleep_secs)
@@ -190,10 +220,13 @@ class Command(DbdbBaseCommand):
                     skipped += 1
                     continue
                 self.stdout.write(f"  (reusing snapshot #{snapshot.id} from {snapshot.created})")
+                prev_commit_hash = (snapshot.last_commit_hash or None) if not full_scan else None
                 ok += 1
             else:
+                prev_snapshot = repo_info.current if repo_info.current_id else None
+
                 try:
-                    snap = fetch_snapshot_data(citation)
+                    snap = fetch_snapshot_data(citation, all_branches=all_branches)
                 except ValueError as exc:
                     self.stderr.write(f"  Skipped — {exc}")
                     skipped += 1
@@ -203,6 +236,14 @@ class Command(DbdbBaseCommand):
                     LOG.exception("Failed to fetch repo data for %s", citation.url)
                     err += 1
                     continue
+
+                if prev_snapshot:
+                    def _union(new_list, old_list):
+                        seen = set(new_list)
+                        return new_list + [a for a in old_list if a not in seen]
+                    snap.commit_authors = _union(snap.commit_authors, prev_snapshot.commit_authors)
+                    snap.pr_authors     = _union(snap.pr_authors,     prev_snapshot.pr_authors)
+                    snap.issue_authors  = _union(snap.issue_authors,  prev_snapshot.issue_authors)
 
                 fetch_errors = snap.errors
                 for exc in fetch_errors:
@@ -226,6 +267,11 @@ class Command(DbdbBaseCommand):
                 repo_info.current = snapshot
                 repo_info.last_snapshot = timezone.now()
                 repo_info.save(update_fields=['current', 'last_snapshot', 'modified'])
+                prev_commit_hash = (
+                    (prev_snapshot.last_commit_hash or None)
+                    if (prev_snapshot and not full_scan)
+                    else None
+                )
                 ok += 1
             self.stdout.write(
                 f"  commits={snapshot.commit_count}  "
@@ -269,7 +315,7 @@ class Command(DbdbBaseCommand):
             if not no_agents:
                 try:
                     branch = snapshot.branch_default_name or None
-                    agents_found = scan_coding_agents(citation, branch)
+                    agents_found = scan_coding_agents(citation, branch, since_hash=prev_commit_hash, all_branches=all_branches)
                     if agents_found and ai_assisted_tag is not None and bot_user is not None:
                         if not ver.tags.filter(pk=ai_assisted_tag.pk).exists():
                             new_ver = clone_system_version(
@@ -310,3 +356,55 @@ class Command(DbdbBaseCommand):
                     f"Resurrection check: {res_ok} flagged, {res_skipped} skipped, {res_err} errors"
                 )
             )
+
+    def _run_find_first_agent(self, versions, since=None, limit=None):
+        from dbdb.core.utils.repository import scan_coding_agent_stats
+
+        seen_citation_ids: set[int] = set()
+        agent_results: list[tuple] = []
+        scanned = 0
+
+        def _write_csv():
+            writer = csv.writer(self.stdout)
+            writer.writerow([
+                'system_name', 'agent_name', 'total_commits',
+                'first_commit_date', 'first_commit_id', 'commits_examined',
+            ])
+            writer.writerows(agent_results)
+
+        try:
+            for ver in versions.order_by('system__name'):
+                citation = ver.sourcerepo_url
+                if citation.id in seen_citation_ids:
+                    continue
+                seen_citation_ids.add(citation.id)
+                LOG.debug("find-first-agent: scanning %s (%s)", ver.system.name, citation.url)
+                try:
+                    examined, stats = scan_coding_agent_stats(citation, since=since)
+                except Exception as exc:
+                    LOG.warning("find-first-agent: scan failed for %s: %s", citation.url, exc)
+                    continue
+                scanned += 1
+                if not stats:
+                    LOG.debug("find-first-agent: %s — no agent commits found", ver.system.name)
+                for agent, (count, first_dt, first_hexsha) in stats.items():
+                    LOG.debug(
+                        "find-first-agent: %s | %s | commits=%d | first=%s | sha=%s | examined=%d",
+                        ver.system.name, agent.name, count, first_dt.date().isoformat(),
+                        first_hexsha, examined,
+                    )
+                    agent_results.append((
+                        ver.system.name,
+                        agent.name,
+                        count,
+                        first_dt.date().isoformat(),
+                        first_hexsha,
+                        examined,
+                    ))
+                if limit is not None and scanned >= limit:
+                    break
+        except KeyboardInterrupt:
+            _write_csv()
+            raise
+
+        _write_csv()

@@ -9,10 +9,11 @@ CSV format:
   - Column 1 (the first column) is always System.name, regardless of its header label.
   - All other columns are matched by header name to SystemVersion fields:
 
-    URL fields (creates/reuses a CitationUrl):
-      system_url, docs_url, sourcerepo_url, wikipedia_url, twitter_url
+    URL fields (creates/reuses a CitationUrl; any SystemVersion FK to CitationUrl):
+      system_url, docs_url, blog_url, sourcerepo_url, wikipedia_url, twitter_url
 
-    Country field (2-char ISO code):
+    Country field (one ISO 3166-1 code or English name, e.g. "DE", "DEU",
+    "Germany"). Unknown values are reported and left unset:
       countries
 
     Text fields:
@@ -28,10 +29,18 @@ CSV format:
     is present and the org has no value for that field yet):
       linkedin_url
 
+    Feature fields (header matches Feature.slug, e.g. "query-interface"):
+      Comma-separated FeatureOption values or slugs (case-insensitive), e.g.
+      "SQL, GraphQL". Creates a SystemFeature for the new SystemVersion. For a
+      Feature that is not multivalued, only the first matching option is used.
+
   Unknown header names are skipped with a warning.
 
 Additional behaviour:
   - Logo files are matched by slug in --logos-dir ({slug}.svg/.png/.jpg/.jpeg).
+  - With --dry-run --collect-logos [DIR], the logos of all rows that would be
+    imported are copied into DIR (default: a new temporary directory). Copy that
+    directory and the CSV to another machine and pass it as --logos-dir there.
   - If system_url contains "github.com" and no sourcerepo_url column is present,
     system_url is also used as sourcerepo_url.
   - If sourcerepo_url is set, the "Open Source" project type is added.
@@ -39,6 +48,8 @@ Additional behaviour:
 import csv
 import logging
 import os
+import shutil
+import tempfile
 from argparse import ArgumentParser
 
 from django.conf import settings
@@ -47,19 +58,27 @@ from django.core.files import File
 from django.core.management.base import CommandError
 from django.db import transaction
 from django.utils.text import slugify
+from django_countries import countries
 
 from django.db.models import Q
 
 from dbdb.core.management.base import DbdbBaseCommand
-from dbdb.core.models import AttributeOption, CitationUrl, Organization, System, SystemVersion
+from dbdb.core.models import (
+    AttributeOption, CitationUrl, Feature, FeatureOption, Organization, System,
+    SystemFeature, SystemVersion,
+)
 from dbdb.core.utils.citations import normalize_url, process_citation_url
-from dbdb.core.utils.repositories import GitHubCollector
+from dbdb.core.utils.repository import get_repo_start_year
 
 LOG = logging.getLogger(__name__)
 User = get_user_model()
 
 _LOGO_EXTENSIONS   = ('svg', 'png', 'jpg', 'jpeg')
-_URL_FIELDS        = frozenset({'system_url', 'docs_url', 'sourcerepo_url', 'wikipedia_url', 'twitter_url'})
+# Every SystemVersion FK to CitationUrl (system_url, docs_url, blog_url, ...).
+_URL_FIELDS        = frozenset(
+    f.name for f in SystemVersion._meta.get_fields()
+    if f.many_to_one and f.related_model is CitationUrl
+)
 _COUNTRY_FIELDS    = frozenset({'countries'})
 _TEXT_FIELDS       = frozenset({'description', 'history', 'twitter_handle'})
 _INT_FIELDS        = frozenset({'start_year', 'end_year'})
@@ -117,6 +136,36 @@ def _resolve_attr_options(attr_slug: str, raw: str) -> tuple[list, list[str]]:
     return opts, unmatched
 
 
+def _resolve_country(raw: str) -> str:
+    """Return the ISO 3166-1 alpha-2 code for *raw*, or '' if it is not a country.
+
+    Accepts alpha-2, alpha-3 and numeric codes and English country names
+    (case-insensitive).
+    """
+    value = raw.strip()
+    if not value:
+        return ''
+    return countries.alpha2(value) or countries.by_name(value) or ''
+
+
+def _resolve_feature_options(feature: Feature, raw: str) -> tuple[list, list[str]]:
+    """Split *raw* by comma and match each token to a FeatureOption of *feature* by value or slug.
+
+    Returns (matched_options, unmatched_tokens).
+    """
+    opts, unmatched = [], []
+    for token in (t.strip() for t in raw.split(',') if t.strip()):
+        opt = FeatureOption.objects.filter(
+            feature=feature,
+        ).filter(Q(value__iexact=token) | Q(slug__iexact=token)).first()
+        if opt:
+            if opt not in opts:
+                opts.append(opt)
+        else:
+            unmatched.append(token)
+    return opts, unmatched
+
+
 def _resolve_systems(raw: str) -> list:
     """Split *raw* by comma and match each token to a System by name or slug."""
     systems = []
@@ -150,19 +199,6 @@ def _get_or_create_org(name: str, *, dry_run: bool) -> 'Organization | None':
     if dry_run:
         return Organization(name=name, slug=slug)
     return Organization.objects.create(name=name, slug=slug)
-
-
-def _get_github_start_year(repo_url: str) -> int | None:
-    """Clone (or reuse) a GitHub repo and return the year of its first commit."""
-    try:
-        token = getattr(settings, 'GITHUB_API_TOKEN', None) or None
-        collector = GitHubCollector(token=token, delete_on_exit=False)
-        collector.clone_url(repo_url, all_branches=True, pull=False)
-        ts = collector.get_first_commit_timestamp()
-        return ts.year if ts else None
-    except Exception:
-        LOG.warning("Could not determine start year from %r", repo_url, exc_info=True)
-        return None
 
 
 def _get_or_create_citation(
@@ -200,10 +236,9 @@ def _get_or_create_citation(
 
 
 def _print_results_table(write, results: list[dict], sv_fields: list[str]):
-    fixed_left  = [('name', 'Name'), ('slug', 'Slug')]
+    fixed_left  = [('status', 'Status'), ('name', 'Name'), ('logo', 'Logo'), ('slug', 'Slug')]
     dynamic     = [(f, f) for f in sv_fields]
-    fixed_right = [('logo', 'Logo'), ('status', 'Status')]
-    columns = fixed_left + dynamic + fixed_right  # [(key, header), ...]
+    columns = fixed_left + dynamic  # [(key, header), ...]
 
     keys    = [k for k, _ in columns]
     headers = [h for _, h in columns]
@@ -240,6 +275,10 @@ class Command(DbdbBaseCommand):
                             help='Directory to search for logo files named {slug}.{svg,png,jpg,jpeg}')
         parser.add_argument('--dry-run', action='store_true',
                             help='Print what would be created without writing to the database')
+        parser.add_argument('--collect-logos', nargs='?', const='', default=None, metavar='DIR',
+                            help='With --dry-run: copy the logos of all rows that would be imported '
+                                 'into DIR (default: a new temporary directory), to use as '
+                                 '--logos-dir on another machine')
         parser.add_argument('--pending', action='store_true',
                             help='Create SystemVersions as unapproved/pending (default: approved, immediately live)')
         parser.add_argument('--skip-errors', action='store_true',
@@ -279,8 +318,19 @@ class Command(DbdbBaseCommand):
             LOG.warning("AttributeOption '%s' not found — project_type will not be set", _OPEN_SOURCE_SLUG)
 
         dry_run = options['dry_run']
+        collect_logos = options['collect_logos']
+        if collect_logos is not None:
+            if not dry_run:
+                raise CommandError("--collect-logos requires --dry-run")
+            if not logos_dir:
+                raise CommandError("--collect-logos requires --logos-dir")
+            if collect_logos and os.path.exists(collect_logos) and os.listdir(collect_logos):
+                raise CommandError(f"--collect-logos directory is not empty: {collect_logos}")
+
         if dry_run:
             self.stdout.write(self.style.WARNING("Dry run — no changes will be saved.\n"))
+
+        features = {f.slug: f for f in Feature.objects.all()}
 
         results: list[dict] = []
         sv_fields: list[str] = []  # ordered list of SV field names from CSV headers (columns 1+)
@@ -296,10 +346,11 @@ class Command(DbdbBaseCommand):
             # Column 0 is always System.name; columns 1+ map by header name to SV fields.
             raw_headers = [h.strip().lower() for h in header_row]
             sv_fields = raw_headers[1:]
+            known_fields = _KNOWN_FIELDS | frozenset(features)
 
             warned_unknown: set[str] = set()
             for fn in sv_fields:
-                if fn and fn not in _KNOWN_FIELDS and fn not in warned_unknown:
+                if fn and fn not in known_fields and fn not in warned_unknown:
                     self.stderr.write(self.style.WARNING(f"Unknown header field '{fn}' — column will be ignored"))
                     warned_unknown.add(fn)
 
@@ -312,7 +363,7 @@ class Command(DbdbBaseCommand):
                 # Build field_values: only known, non-empty fields.
                 field_values: dict[str, str] = {}
                 for i, field_name in enumerate(sv_fields):
-                    if not field_name or field_name not in _KNOWN_FIELDS:
+                    if not field_name or field_name not in known_fields:
                         continue
                     val = row[i + 1].strip() if (i + 1) < len(row) else ''
                     if val:
@@ -326,6 +377,7 @@ class Command(DbdbBaseCommand):
                     result = self._import_one(
                         name=name,
                         field_values=field_values,
+                        features=features,
                         creator=creator,
                         logos_dir=logos_dir,
                         open_source_opt=open_source_opt,
@@ -342,7 +394,7 @@ class Command(DbdbBaseCommand):
         skipped  = len(results) - imported
 
         # Only show SV fields that are known (unknown were warned about, not stored).
-        display_fields = [f for f in sv_fields if f in _KNOWN_FIELDS]
+        display_fields = [f for f in sv_fields if f in known_fields]
 
         self.stdout.write('')
         sorted_results = sorted(results, key=lambda r: (r.get('logo', '') == '', r.get('logo', '')))
@@ -351,7 +403,28 @@ class Command(DbdbBaseCommand):
             f"\nDone: {imported} imported, {skipped} skipped, {len(results)} total rows"
         ))
 
-    def _import_one(self, *, name, field_values: dict[str, str],
+        if collect_logos is not None:
+            self._collect_logos(results, collect_logos or None, csv_path)
+
+    def _collect_logos(self, results: list[dict], dest_dir: str | None, csv_path: str):
+        """Copy the logos of rows that would be imported into *dest_dir* (or a new temp dir)."""
+        if dest_dir:
+            os.makedirs(dest_dir, exist_ok=True)
+        else:
+            dest_dir = tempfile.mkdtemp(prefix='dbdb-logos-')
+        copied = 0
+        for row in results:
+            logo_path = row.get('logo_path')
+            if row['status'] == 'dry-run' and logo_path:
+                shutil.copy2(logo_path, os.path.join(dest_dir, os.path.basename(logo_path)))
+                copied += 1
+        self.stdout.write(self.style.SUCCESS(f"Copied {copied} logo(s) to {dest_dir}"))
+        self.stdout.write(
+            f"On the target machine, run:\n"
+            f"  python manage.py import_systems {os.path.basename(csv_path)} --logos-dir <copy of {dest_dir}>"
+        )
+
+    def _import_one(self, *, name, field_values: dict[str, str], features: dict[str, Feature],
                     creator, logos_dir, open_source_opt, options) -> dict:
         dry_run: bool        = options['dry_run']
         approved: bool       = not options['pending']
@@ -380,13 +453,13 @@ class Command(DbdbBaseCommand):
         if 'github.com' in system_url_str.lower() and 'sourcerepo_url' not in cite_map:
             cite_map['sourcerepo_url'] = cite_map.get('system_url')
 
-        # If start_year is absent and the source repo is on GitHub, infer it from
+        # If start_year is absent and there is a source repo, infer it from
         # the first commit in the cloned repository.
         if 'start_year' not in field_values:
             sourcerepo_cite = cite_map.get('sourcerepo_url')
             sourcerepo_url_str = sourcerepo_cite.url if sourcerepo_cite else ''
-            if 'github.com' in sourcerepo_url_str.lower():
-                year = _get_github_start_year(sourcerepo_url_str)
+            if sourcerepo_url_str:
+                year = get_repo_start_year(sourcerepo_url_str)
                 if year:
                     field_values = {**field_values, 'start_year': str(year)}
                     self.stdout.write(f"  [{name}] inferred start_year={year} from first commit")
@@ -402,6 +475,33 @@ class Command(DbdbBaseCommand):
                         f"[{name}] '{field}': no AttributeOption match for {token!r}"
                     ))
                 attr_opts[field] = opts
+
+        # Resolve the country to a valid ISO 3166-1 alpha-2 code.
+        if field_values.get('countries', '').strip():
+            raw_country = field_values['countries']
+            country_code = _resolve_country(raw_country)
+            if not country_code:
+                self.stderr.write(self.style.ERROR(
+                    f"[{name}] 'countries': unknown country {raw_country.strip()!r}"
+                ))
+            field_values = {**field_values, 'countries': country_code}
+
+        # Resolve Feature columns (header = Feature.slug) to FeatureOptions.
+        feature_opts: dict[str, tuple[Feature, list]] = {}
+        for feature_slug, feature in features.items():
+            if feature_slug not in field_values:
+                continue
+            opts, unmatched = _resolve_feature_options(feature, field_values[feature_slug])
+            for token in unmatched:
+                self.stderr.write(self.style.ERROR(
+                    f"[{name}] '{feature_slug}': no FeatureOption match for {token!r}"
+                ))
+            if len(opts) > 1 and not feature.multivalued:
+                self.stderr.write(self.style.WARNING(
+                    f"[{name}] '{feature_slug}' is not multivalued; using only {opts[0].value!r}"
+                ))
+                opts = opts[:1]
+            feature_opts[feature_slug] = (feature, opts)
 
         # Resolve System M2M fields.
         system_m2m: dict[str, list] = {}
@@ -432,6 +532,7 @@ class Command(DbdbBaseCommand):
         # Build the result record.
         result: dict = {'name': name, 'slug': slug,
                         'logo': os.path.basename(logo_path) if logo_path else '',
+                        'logo_path': logo_path or '',
                         'status': 'dry-run' if dry_run else 'imported'}
         for f in _URL_FIELDS:
             cite = cite_map.get(f)
@@ -445,6 +546,8 @@ class Command(DbdbBaseCommand):
             result[field] = ', '.join(o.name for o in opts)
         for field, systems in system_m2m.items():
             result[field] = ', '.join(s.name for s in systems)
+        for field, (_, opts) in feature_opts.items():
+            result[field] = ', '.join(o.value for o in opts)
 
         if dry_run:
             return result
@@ -460,8 +563,8 @@ class Command(DbdbBaseCommand):
                 **{f: cite_map[f] for f in _URL_FIELDS if f in cite_map},
             )
 
-            # countries: accept a single 2-char code.
-            country_code = field_values.get('countries', '').strip().upper()
+            # countries: already resolved to a valid code (or '') above.
+            country_code = field_values.get('countries', '')
             if country_code:
                 sv.countries = [country_code]
 
@@ -495,6 +598,12 @@ class Command(DbdbBaseCommand):
             for field, systems in system_m2m.items():
                 if systems:
                     getattr(sv, field).set(systems)
+
+            # Feature columns.
+            for feature, opts in feature_opts.values():
+                if opts:
+                    sf = SystemFeature.objects.create(version=sv, feature=feature)
+                    sf.options.set(opts)
 
             # developer_orgs.
             if dev_org:
