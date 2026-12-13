@@ -9,16 +9,35 @@ function add_filter_button() {
 }
 
 function buildFilterChoices(fg, select, selected_options) {
+    // URL values may differ in case from choice ids (e.g. country=us vs. 'US').
+    // Negated values ('!id') are shown as extra selected "NOT ..." options so
+    // the negation is visible and preserved when the form is resubmitted.
+    const selected = new Set();
+    const negated  = new Set();
+    for (const v of selected_options) {
+        if (v.startsWith('!')) negated.add(v.slice(1).toLowerCase());
+        else selected.add(v.toLowerCase());
+    }
     let filterchoices = fg.choices;
     for (let i = 0; i < filterchoices.length; i++) {
+        const id = filterchoices[i].id;
         const option = document.createElement('option');
-        if (selected_options.includes(filterchoices[i].id)) {
+        if (selected.has(id.toLowerCase())) {
             option.selected = true;
         }
         option.classList.add('filter-option');
-        option.setAttribute('value', filterchoices[i].id);
+        option.setAttribute('value', id);
         option.textContent = filterchoices[i].label;
         select.appendChild(option);
+
+        if (negated.has(id.toLowerCase())) {
+            const negOption = document.createElement('option');
+            negOption.selected = true;
+            negOption.classList.add('filter-option');
+            negOption.setAttribute('value', '!' + id);
+            negOption.textContent = 'NOT ' + filterchoices[i].label;
+            select.appendChild(negOption);
+        }
     }
 }
 
