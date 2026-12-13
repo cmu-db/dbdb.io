@@ -150,9 +150,6 @@ tr.browse-row:hover { background-color: var(--browse-hover-color); }
 .choices__list--dropdown { z-index: 1001 !important; }
 .noUi-target             { z-index: 999 !important; }
 
-/* Negation filter items (value starts with !) get accent background */
-.choices__item[data-value^="!"] { background-color: var(--accent) !important; }
-
 /* Badges */
 .badge:hover { text-decoration: none; }
 
@@ -961,6 +958,11 @@ form.main-search { display: block; padding: 0; }
   opacity: .65;
 }
 .choices__list--multiple .choices__item .choices__button:hover { opacity: 1; }
+/* Negated filter chips (value starts with '!'): accent background, white text */
+.choices__list--multiple .choices__item[data-value^="!"] {
+  background: var(--accent) !important;
+  color: #fff !important;
+}
 
 /* column checklist */
 .grp-h {

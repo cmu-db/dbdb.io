@@ -179,6 +179,42 @@ def _wildcard_to_iregex(pattern):
     parts = pattern.split('%')
     return '^' + '.*'.join(re.escape(p) for p in parts) + '$'
 
+def _split_negations(vals):
+    """Split filter values into (positives, negations); negations have the leading '!' removed."""
+    vals = list(vals)
+    positives = [v for v in vals if not v.startswith('!')]
+    negations = [v[1:] for v in vals if v.startswith('!') and v[1:]]
+    return positives, negations
+
+def _country_q(codes):
+    """Match SystemVersions whose comma-separated `countries` contains any of *codes*.
+
+    `countries__in` only matches the whole stored string (e.g. 'US' but not
+    'US,CN'), so match each code as a list element instead.
+    """
+    alternatives = '|'.join(re.escape(c.upper()) for c in codes)
+    return Q(countries__regex=rf'(^|,)({alternatives})(,|$)')
+
+def _join_or(names):
+    """'A', 'A or B', or 'A, B, or C'."""
+    names = list(names)
+    if len(names) < 3:
+        return ' or '.join(names)
+    return f"{', '.join(names[:-1])}, or {names[-1]}"
+
+# Maps a static search GET param → ORM lookup (relative to SystemVersion) used to
+# exclude negated values ('!slug'). Country is handled separately via _country_q().
+_NEGATION_LOOKUPS = {
+    'compatible':  'compatible_with__slug',
+    'derived':     'derived_from__slug',
+    'embeds':      'embedded__slug',
+    'hosted_by':   'hosted_services__slug',
+    'inspired':    'inspired_by__slug',
+    'developer':   'developer_orgs__slug',
+    'acquired-by': 'acquisitions__organization__slug',
+    'supported':   'supported_languages__slug',
+}
+
 def _is_doi_query(q: str) -> bool:
     return 'doi.org' in q.lower() or bool(_DOI_RE.search(q))
 
@@ -449,6 +485,22 @@ class BrowseView(MetadataMixin, View):
         return { s.slug : s for s in systems }
     ## DEF
 
+    def _negation_names(self, param, values, countries_map):
+        """Display names for negated static-filter values, in URL order (raw value if unknown)."""
+        if param == 'country':
+            return [countries_map.get(c, c) for c in values]
+        if param in ('developer', 'acquired-by'):
+            lookup = dict(Organization.objects.filter(slug__in=values).values_list('slug', 'name'))
+        elif param == 'supported':
+            lookup = dict(
+                AttributeOption.objects
+                .filter(attribute__slug='programming-language', slug__in=values)
+                .values_list('slug', 'name')
+            )
+        else:
+            lookup = {slug: s.name for slug, s in self.slug_to_system(values).items()}
+        return [lookup.get(v, v) for v in values]
+
 
     def do_search(self, get_params, sqs, search_op):
         has_search = False
@@ -472,9 +524,6 @@ class BrowseView(MetadataMixin, View):
         def _is_count_val(v):
             return v.startswith('+') and v[1:].isdigit()
 
-        def _is_negation_val(v):
-            return v.startswith('!')
-
         # separate option-slug values from count (+N) / negation (!) values for feature params
         search_fg = {}
         feature_counts = {}
@@ -488,9 +537,8 @@ class BrowseView(MetadataMixin, View):
             if vals == ['*']:
                 feature_exists[fid] = k
                 continue
-            option_vals   = [v      for v in vals if not _is_count_val(v) and not _is_negation_val(v)]
-            negation_vals = [v[1:]  for v in vals if _is_negation_val(v)]
-            count_vals    = [v      for v in vals if _is_count_val(v)]
+            count_vals = [v for v in vals if _is_count_val(v)]
+            option_vals, negation_vals = _split_negations(v for v in vals if not _is_count_val(v))
             if option_vals:
                 search_fg[fid] = set(option_vals)
             if count_vals:
@@ -506,16 +554,27 @@ class BrowseView(MetadataMixin, View):
         search_end_min = get_params.get('end-min', '').strip()
         search_end_max = get_params.get('end-max', '').strip()
 
-        # define static filters
-        search_acquiredby = get_params.getlist('acquired-by')
-        search_compatible = get_params.getlist('compatible')
-        search_country = list(map(str.upper, get_params.getlist('country')))
-        search_derived = get_params.getlist('derived')
-        search_developer = get_params.getlist('developer')
-        search_supported = get_params.getlist('supported')
-        search_embeds = get_params.getlist('embeds')
-        search_hosted_by = get_params.getlist('hosted_by')
-        search_inspired = get_params.getlist('inspired')
+        # define static filters ('!value' entries are split off into static_negations)
+        static_negations = {}  # param → [values without leading '!']
+
+        def _static_param(param):
+            positives, negations = _split_negations(get_params.getlist(param))
+            if param == 'country':
+                positives = [v.upper() for v in positives]
+                negations = [v.upper() for v in negations]
+            if negations:
+                static_negations[param] = negations
+            return positives
+
+        search_acquiredby = _static_param('acquired-by')
+        search_compatible = _static_param('compatible')
+        search_country = _static_param('country')
+        search_derived = _static_param('derived')
+        search_developer = _static_param('developer')
+        search_supported = _static_param('supported')
+        search_embeds = _static_param('embeds')
+        search_hosted_by = _static_param('hosted_by')
+        search_inspired = _static_param('inspired')
         search_suffix = get_params.getlist('suffix')
         search_name = get_params.get('name', '').strip()[:_NAME_WILDCARD_MAX_LEN]
 
@@ -531,9 +590,8 @@ class BrowseView(MetadataMixin, View):
             if vals == ['*']:
                 attr_exists[attr.slug] = attr
                 continue
-            option_vals   = [v      for v in vals if not _is_count_val(v) and not _is_negation_val(v)]
-            negation_vals = [v[1:]  for v in vals if _is_negation_val(v)]
-            count_vals    = [v      for v in vals if _is_count_val(v)]
+            count_vals = [v for v in vals if _is_count_val(v)]
+            option_vals, negation_vals = _split_negations(v for v in vals if not _is_count_val(v))
             if option_vals:
                 attr_searches[attr.slug] = (attr, option_vals)
             if count_vals:
@@ -582,6 +640,8 @@ class BrowseView(MetadataMixin, View):
             search_mapping[f'feature_{fid}__not'] = neg_slugs
         for slug, (attr, neg_slugs) in attr_negations.items():
             search_mapping[f'{slug}__not'] = neg_slugs
+        for param, neg_vals in static_negations.items():
+            search_mapping[f'{param}__not'] = neg_vals
 
         if not any(search_mapping.values()) and not any(search_fg):
             return (sqs, { }, 'Browse', None)
@@ -664,9 +724,9 @@ class BrowseView(MetadataMixin, View):
         search_parts = []
         # search - country
         if search_country:
-            sqs_filters.append(Q(countries__in=search_country))
+            sqs_filters.append(_country_q(search_country))
             country_names = [(countries_map.get(c) if countries_map.get(c) else '') for c in search_country]
-            search_countries = ' or '.join(country_names) if len(country_names) < 3 else f"{', '.join(country_names[:-1])}, or {country_names[-1]}"
+            search_countries = _join_or(country_names)
             if search_countries:
                 _v, _ = _FIELD_NAME_MAP['country']
                 search_parts.append(f' {_v} ' + search_countries)
@@ -948,6 +1008,37 @@ class BrowseView(MetadataMixin, View):
             )
             sqs = sqs.exclude(id__in=excluded)
 
+        for param, neg_vals in static_negations.items():
+            current = SystemVersion.objects.filter(is_current=True)
+            if param == 'country':
+                current = current.filter(_country_q(neg_vals))
+            else:
+                current = current.filter(**{f'{_NEGATION_LOOKUPS[param]}__in': neg_vals})
+            sqs = sqs.exclude(id__in=current.values('id'))
+
+        # Negation title parts — always joined with 'and' since negations are always AND'd
+        negation_parts = []
+        for param, neg_vals in static_negations.items():
+            names = _join_or(self._negation_names(param, neg_vals, countries_map))
+            if param == 'supported':
+                negation_parts.append(f'Not Supporting {names}')
+            else:
+                verb, _ = _FIELD_NAME_MAP[param]
+                negation_parts.append(f'Not {verb} {names}')
+        for slug, (attr, neg_slugs) in attr_negations.items():
+            opt_names = dict(
+                AttributeOption.objects.filter(attribute=attr, slug__in=neg_slugs).values_list('slug', 'name')
+            )
+            names = _join_or(opt_names.get(s, s) for s in neg_slugs)
+            if attr.search_text:
+                negation_parts.append('Not ' + attr.search_text.format(names=names))
+            else:
+                negation_parts.append(f'without {names} {attr.name}')
+        for fid, neg_slugs in feature_negations.items():
+            names = _join_or(featureoptions_name_map.get((fid, s), s) for s in sorted(neg_slugs))
+            feature = reverse_features_map[fid].replace('-', ' ').title()
+            negation_parts.append(f'without {names} {feature}')
+
         # Existence title parts
         for param, (lookup, val) in _EXISTS_FILTER_MAP.items():
             if get_params.get(param) == '*':
@@ -977,8 +1068,13 @@ class BrowseView(MetadataMixin, View):
             query_parts.append(' with ' + f' {op_str} '.join(feature_parts))
 
         title += f' {op_str} '.join(query_parts)
+        if negation_parts:
+            if query_parts:
+                title += ' and '
+            title += ' and '.join(negation_parts)
 
-        if title == 'Databases ':
+        title = ' '.join(title.split())
+        if title == 'Databases':
             title = f"Databases matching '{search_q}'" if search_q else 'Browse'
         if len(title) > 60:
             title = title[:60] + '...'
