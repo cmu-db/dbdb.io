@@ -119,7 +119,7 @@ class Migration(migrations.Migration):
                 ('color2', colorfield.fields.ColorField(blank=True, default=None, help_text='The second most prominent color', image_field=None, max_length=25, null=True, samples=None)),
                 ('color3', colorfield.fields.ColorField(blank=True, default=None, help_text='The third most prominent color', image_field=None, max_length=25, null=True, samples=None)),
                 ('description', models.TextField(blank=True, help_text="Description of the logo's appearance")),
-                ('mascot', models.CharField(blank=True, db_index=True, help_text="Animal mascot in the logo (e.g. 'elephant'), blank if none", max_length=50)),
+                ('mascot', models.CharField(blank=True, db_index=True, help_text="Main object pictured in the logo (e.g. 'elephant', 'feather'), blank if the logo is only text or generic shapes", max_length=50)),
                 ('created', models.DateTimeField(auto_now_add=True)),
                 ('modified', models.DateTimeField(auto_now=True)),
             ],

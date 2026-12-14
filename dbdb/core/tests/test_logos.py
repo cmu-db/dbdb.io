@@ -91,6 +91,11 @@ class DescribeLogoTestCase(_MediaRootMixin, TestCase):
         self.assertEqual(len(message['images']), 1)
         self.assertEqual(chat.call_args.kwargs['format'], logos.LOGO_DESCRIPTION_SCHEMA)
 
+    def test_non_animal_mascot(self):
+        result, chat = self._describe('{"description": "A blue feather.", "mascot": "Feather."}')
+        self.assertEqual(result['mascot'], 'feather')
+        self.assertIn('feather', chat.call_args.kwargs['messages'][0]['content'])
+
     def test_no_mascot(self):
         result, _ = self._describe('<think>hmm</think>{"description": "Blue wordmark.", "mascot": "none"}')
         self.assertEqual(result, {'description': 'Blue wordmark.', 'mascot': ''})

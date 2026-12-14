@@ -218,10 +218,14 @@ LOGO_DESCRIPTION_PROMPT = (
     "You are describing the logo of a database management system{name}.\n"
     "Describe what the logo looks like in one to three sentences: whether it is a "
     "wordmark, an icon/symbol, or both; the main shapes; the colors; and any text.\n"
-    "Then decide whether the logo uses an animal mascot (a recognizable animal or "
-    "animal character, e.g. a bird, elephant, seal, dolphin, or bee). If it does, "
-    "set 'mascot' to the kind of animal as a single lower-case word "
-    "(e.g. \"bird\", \"elephant\", \"seal\"). If it does not, set 'mascot' to an empty string.\n"
+    "Then identify the logo's mascot: the main object or figure pictured in the logo's "
+    "icon/symbol, whatever it is. It may be an animal (e.g. an elephant, dolphin, seal, "
+    "bird, or bee) or any other object (e.g. a feather, leaf, flame, cylinder, or key). "
+    "Set 'mascot' to what it is as a short lower-case singular noun of one or two words, "
+    "without colors or other adjectives (e.g. \"elephant\", \"feather\", \"leaf\", not "
+    "\"blue feather\"). Name the specific kind of animal when it is one. Ignore letters "
+    "and text, and generic shapes such as circles, squares, or abstract swirls. "
+    "If the logo is only text or only generic shapes, set 'mascot' to an empty string.\n"
     "Respond only with JSON matching the requested schema."
 )
 
@@ -244,8 +248,9 @@ def describe_logo(path: str, *, model: str, name: str = '', temperature: float =
         name: Optional system/organization name to give the model context.
 
     Returns:
-        {'description': str, 'mascot': str} where mascot is a lower-case animal
-        name, or '' when the logo has no animal mascot.
+        {'description': str, 'mascot': str} where mascot is the main pictured
+        object as a lower-case noun (e.g. 'elephant', 'feather', 'leaf'), or ''
+        when the logo is only text or generic shapes.
     """
     prompt = LOGO_DESCRIPTION_PROMPT.format(name=f" called '{name}'" if name else '')
     resp = chat(
@@ -263,8 +268,8 @@ def describe_logo(path: str, *, model: str, name: str = '', temperature: float =
         raise ValueError(f"Unexpected logo description response from {model!r}: {content!r}")
 
     description = str(data.get('description') or '').strip()
-    mascot = str(data.get('mascot') or '').strip().lower()
-    if mascot in ('none', 'no', 'n/a', 'null', 'false'):
+    mascot = ' '.join(str(data.get('mascot') or '').lower().split()).strip('.')
+    if mascot in ('none', 'no', 'n/a', 'null', 'false', 'text', 'wordmark'):
         mascot = ''
     LOG.debug("describe_logo(%s) -> mascot=%r description=%r", path, mascot, description)
     return {'description': description, 'mascot': mascot}

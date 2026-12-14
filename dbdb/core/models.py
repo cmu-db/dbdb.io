@@ -69,7 +69,8 @@ class Logo(models.Model):
     color3 = ColorField(format="hex", blank=True, null=True, help_text="The third most prominent color")
     description = models.TextField(blank=True, help_text="Description of the logo's appearance")
     mascot = models.CharField(max_length=50, blank=True, db_index=True,
-                              help_text="Animal mascot in the logo (e.g. 'elephant'), blank if none")
+                              help_text="Main object pictured in the logo (e.g. 'elephant', 'feather'), "
+                                        "blank if the logo is only text or generic shapes")
     created = models.DateTimeField(auto_now_add=True)
     modified = models.DateTimeField(auto_now=True)
 

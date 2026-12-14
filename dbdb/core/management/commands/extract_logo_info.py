@@ -9,7 +9,8 @@ a numeric keyword matches System.id, anything else matches a substring of the
 system name), the command:
   1. Recomputes the content hash, file size, dimensions, and three colors
   2. Asks a local vision-capable Ollama model (OLLAMA_LOGO_MODEL) for a
-     description of the logo and whether it uses an animal mascot
+     description of the logo and its mascot (the main object pictured, such as
+     an elephant or a feather)
 
 Logos that already have a description are not described again unless --force.
 """
