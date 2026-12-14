@@ -10,8 +10,9 @@ system name), the command:
   1. Recomputes the content hash, file size, dimensions, and three colors
   2. Asks a local vision-capable Ollama model (OLLAMA_LOGO_MODEL) for a
      description of the logo, its mascot (the main object pictured, such as
-     an elephant or a feather), and the mascot's category: one of the options
-     of the 'logo-mascot' Attribute (e.g. 'bird'), configurable in the admin
+     an elephant or a feather, or 'wordmark' when the logo is only text), and
+     its logo category: one of the options of the 'logo-mascot' Attribute
+     (e.g. 'bird', 'wordmark'), configurable in the admin
 
 With --categorize-only, no image is processed: each logo that already has a
 mascot but no category (or every one, with --force) gets its category from a

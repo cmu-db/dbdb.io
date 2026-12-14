@@ -188,6 +188,14 @@ class DescribeLogoTestCase(_MediaRootMixin, TestCase):
         self.assertEqual(result['mascot'], 'feather')
         self.assertIn('feather', chat.call_args.kwargs['messages'][0]['content'])
 
+    def test_text_only_logo_is_wordmark(self):
+        # The model may answer 'text' and pick another category; both are normalized to wordmark
+        result, chat = self._describe(
+            '{"description": "Black text TAJO.", "mascot": "Text", "mascot_category": "letter"}')
+        self.assertEqual((result['mascot'], result['mascot_category']), ('wordmark', 'wordmark'))
+        self.assertIn('set \'mascot\' to "wordmark"', chat.call_args.kwargs['messages'][0]['content'])
+        self.assertIn('- wordmark: The logo is only text', chat.call_args.kwargs['messages'][0]['content'])
+
     def test_no_mascot(self):
         result, _ = self._describe('<think>hmm</think>{"description": "Blue wordmark.", "mascot": "none"}')
         self.assertEqual(result, {'description': 'Blue wordmark.', 'mascot': '', 'mascot_category': ''})
@@ -201,7 +209,7 @@ class DescribeLogoTestCase(_MediaRootMixin, TestCase):
             '{"description": "A goshawk.", "mascot": "goshawk", "mascot_category": "Bird"}')
         self.assertEqual((result['mascot'], result['mascot_category']), ('goshawk', 'bird'))
         enum = chat.call_args.kwargs['format']['properties']['mascot_category']['enum']
-        self.assertEqual(len(enum), 21)  # 20 seeded categories plus '' for no mascot
+        self.assertEqual(len(enum), 22)  # 21 seeded categories plus '' for no mascot
         self.assertIn('other-animal', enum)
         # The option descriptions are the examples given to the model
         self.assertIn('- bird: Any kind of bird', chat.call_args.kwargs['messages'][0]['content'])
@@ -246,6 +254,11 @@ class CategorizeMascotTestCase(TestCase):
         self.assertNotIn('images', message)
         self.assertIn('"crane"', message['content'])
         self.assertIn('A crane bird in flight.', message['content'])
+
+    def test_wordmark_skips_model(self):
+        category, chat = self._categorize('{"mascot_category": "bird"}', mascot='wordmark')
+        self.assertEqual(category, 'wordmark')
+        chat.assert_not_called()
 
     def test_no_mascot_skips_model(self):
         category, chat = self._categorize('{"mascot_category": "bird"}', mascot='none')
@@ -498,6 +511,7 @@ class BrowseMascotFilterTestCase(_MediaRootMixin, TestCase):
         for name, color, mascot, category in (('RZA DB', RED, 'goshawk', 'bird'),
                                               ('GZA DB', GREEN, 'hummingbird', 'bird'),
                                               ('U-God DB', BLUE, 'database', 'database'),
+                                              ('Masta Killa DB', (0, 0, 0), 'wordmark', 'wordmark'),
                                               ('Inspectah Deck DB', (200, 200, 0), '', '')):
             logo, _ = self._logo(_png_bytes([(color, 30)]), f'{name}.png')
             Logo.objects.filter(pk=logo.pk).update(mascot=mascot, mascot_category=_category(category))
@@ -525,7 +539,14 @@ class BrowseMascotFilterTestCase(_MediaRootMixin, TestCase):
         slugs, _ = self._browse('mascot=bird&mascot=database&search_op=or')
         self.assertEqual(slugs, {self.slugs['RZA DB'], self.slugs['GZA DB'], self.slugs['U-God DB']})
         slugs, _ = self._browse('mascot=*')
-        self.assertEqual(slugs, {self.slugs['RZA DB'], self.slugs['GZA DB'], self.slugs['U-God DB']})
+        self.assertEqual(slugs, {self.slugs['RZA DB'], self.slugs['GZA DB'], self.slugs['U-God DB'],
+                                 self.slugs['Masta Killa DB']})
+
+    def test_wordmark_in_mascot_column(self):
+        response, cells = self._mascot_cells('mascot=wordmark')
+        self.assertEqual(set(cells), {self.slugs['Masta Killa DB']})
+        self.assertEqual(cells[self.slugs['Masta Killa DB']]['category'], 'Wordmark')
+        self.assertContains(response, '<i class="fa-solid fa-signature"></i>Wordmark', html=False)
 
     def test_filter_panel_lists_categories(self):
         response = self.client.get(reverse('browse'))
@@ -533,7 +554,7 @@ class BrowseMascotFilterTestCase(_MediaRootMixin, TestCase):
         self.assertContains(response, 'Other Animal')
         # The fixture's options line up with the ones the migration seeded (no duplicates)
         self.assertEqual(len(response.context['filtergroups'][
-            [g.id for g in response.context['filtergroups']].index('mascot')].choices), 20)
+            [g.id for g in response.context['filtergroups']].index('mascot')].choices), 21)
 
     def _mascot_cells(self, query):
         response = self.client.get(reverse('browse') + '?' + query)

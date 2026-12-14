@@ -76,9 +76,9 @@ class Logo(models.Model):
         null=True, blank=True,
         limit_choices_to={'attribute__slug': logo_utils.MASCOT_ATTRIBUTE_SLUG},
         related_name='logo_mascots',
-        verbose_name='Mascot Category',
-        help_text="Broad category of the mascot (e.g. 'Bird' for 'goshawk' or 'hummingbird'), "
-                  "blank if no mascot")
+        verbose_name='Logo Category',
+        help_text="The logo's iconography: the category of its mascot (e.g. 'Bird' for 'goshawk' "
+                  "or 'hummingbird'), or 'Wordmark' if the logo is only text")
     created = models.DateTimeField(auto_now_add=True)
     modified = models.DateTimeField(auto_now=True)
 

@@ -269,10 +269,14 @@ def color_to_hex(rgb: tuple[int, int, int]) -> str:
 # Logo descriptions (Ollama)
 # ==============================================
 
-# Broad categories for Logo.mascot (so that e.g. 'goshawk', 'crane', and
-# 'hummingbird' can all be found as birds) are the AttributeOptions of this
+# The logo categories (the iconography of a logo: broad categories of Logo.mascot,
+# so that e.g. 'goshawk', 'crane', and 'hummingbird' can all be found as birds,
+# plus 'wordmark' for logos that are only text) are the AttributeOptions of this
 # Attribute. Each option's description lists examples given to the model.
 MASCOT_ATTRIBUTE_SLUG = 'logo-mascot'
+
+# Mascot and category of a logo that is only text, with no separate symbol
+WORDMARK = 'wordmark'
 
 
 def load_mascot_categories() -> list[tuple[str, str]]:
@@ -291,9 +295,12 @@ def load_mascot_categories() -> list[tuple[str, str]]:
 MASCOT_ALIASES = {
     'cylinder': 'database',
     'database cylinder': 'database',
+    'text': WORDMARK,
+    'text only': WORDMARK,
+    'logotype': WORDMARK,
 }
 
-_NO_MASCOT = ('none', 'no', 'n/a', 'null', 'false', 'text', 'wordmark')
+_NO_MASCOT = ('none', 'no', 'n/a', 'null', 'false')
 
 
 def logo_description_schema(slugs) -> dict:
@@ -321,7 +328,8 @@ LOGO_DESCRIPTION_PROMPT = (
     "If the symbol is a cylinder, or a stack of disks, set 'mascot' to \"database\". "
     "If the symbol is only a geometric shape or a stylized letter, set 'mascot' to that "
     "shape or letter (e.g. \"hexagon\", \"q\"). "
-    "If the logo is only text with no separate symbol, set 'mascot' to an empty string.\n"
+    "If the logo is only text (a wordmark) with no separate symbol, icon, or picture, "
+    "set 'mascot' to \"wordmark\".\n"
     "{category_instructions}"
     "Respond only with JSON matching the requested schema."
 )
@@ -348,6 +356,9 @@ def normalize_mascot(mascot) -> str:
 
 def normalize_mascot_category(category, mascot: str, slugs) -> str:
     """A slug from `slugs`, or '' when unknown or when there is no mascot."""
+    if mascot == WORDMARK:
+        # A text-only logo is always in the wordmark category, whatever the model picked
+        return WORDMARK if WORDMARK in slugs else ''
     category = str(category or '').strip().lower().replace(' ', '-')
     if not mascot or category not in slugs:
         return ''
@@ -387,8 +398,8 @@ def describe_logo(path: str, *, model: str, name: str = '', categories=None,
     Returns:
         {'description': str, 'mascot': str, 'mascot_category': str} where
         mascot is the main pictured object as a lower-case noun (e.g.
-        'elephant', 'feather', 'database'), or '' when the logo is only text,
-        and mascot_category is a category slug (or '').
+        'elephant', 'feather', 'database'), or 'wordmark' when the logo is
+        only text, and mascot_category is a category slug (or '').
     """
     if categories is None:
         categories = load_mascot_categories()
@@ -427,6 +438,9 @@ def categorize_mascot(mascot: str, description: str = '', *, model: str, categor
     if not mascot or not categories:
         return ''
     slugs = [slug for slug, _ in categories]
+    if mascot == WORDMARK:
+        # No need to ask the model: a text-only logo is always in the wordmark category
+        return normalize_mascot_category('', mascot, slugs)
     prompt = (
         f"A database system's logo has this mascot (the main object pictured): \"{mascot}\".\n"
         + (f"The logo is described as: {description.strip()}\n" if description and description.strip() else '')
@@ -447,3 +461,4 @@ def categorize_mascot(mascot: str, description: str = '', *, model: str, categor
     category = normalize_mascot_category(data.get('mascot_category'), mascot, slugs)
     LOG.debug("categorize_mascot(%r) -> %r", mascot, category)
     return category
+

@@ -109,13 +109,13 @@
     "pk": 8,
     "fields": {
       "slug": "logo-mascot",
-      "name": "Logo Mascot",
-      "description": "Broad category of the main object pictured in a system's logo.",
+      "name": "Logo Category",
+      "description": "The iconography of a system's logo: the category of its main pictured object, or Wordmark when the logo is only text.",
       "icon": "fa-solid fa-paw",
       "sv_field": "",
       "search_text": "",
       "created": "2026-12-13T12:00:00.000Z",
-      "modified": "2026-12-13T12:00:00.000Z",
+      "modified": "2026-12-14T12:00:00.000Z",
       "citations": []
     }
   },
@@ -2801,6 +2801,21 @@
       "icon": "fa-solid fa-font",
       "created": "2026-12-13T12:00:00.000Z",
       "modified": "2026-12-13T12:00:00.000Z",
+      "citations": []
+    }
+  },
+  {
+    "model": "core.attributeoption",
+    "pk": 184,
+    "fields": {
+      "attribute": 8,
+      "slug": "wordmark",
+      "name": "Wordmark",
+      "url": "",
+      "description": "The logo is only text: the name in stylized lettering, with no separate symbol, icon, or picture.",
+      "icon": "fa-solid fa-signature",
+      "created": "2026-12-14T12:00:00.000Z",
+      "modified": "2026-12-14T12:00:00.000Z",
       "citations": []
     }
   }
