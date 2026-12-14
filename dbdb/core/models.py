@@ -1,4 +1,5 @@
 # django imports
+import os
 import re
 import tldextract
 from urllib.parse import unquote
@@ -7,10 +8,10 @@ from django.conf import settings
 from django.contrib.postgres.fields import ArrayField
 from django.contrib.postgres.indexes import GinIndex
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import IntegrityError, models, transaction
 from django.db.models import Max
 import logging
-from django.db.models.signals import pre_delete, pre_save
+from django.db.models.signals import post_delete, pre_delete, pre_save
 
 LOG = logging.getLogger(__name__)
 from django.dispatch import receiver
@@ -21,47 +22,133 @@ from django_countries.fields import CountryField
 from easy_thumbnails.fields import ThumbnailerField
 
 from dbdb.core.common.searchvector import SearchVector
-from dbdb.core.utils.logos import color_to_hex, extract_color, extract_dimensions
+from dbdb.core.utils import logos as logo_utils
+
+
+# ==============================================
+# Logo
+# ==============================================
+class LogoManager(models.Manager):
+
+    def get_or_create_from_file(self, fileobj, name: str | None = None) -> tuple['Logo', bool]:
+        """Return the Logo whose file contents match *fileobj*, creating it if needed.
+
+        Logos are unique by the SHA-256 hash of their contents, so uploading the
+        same image twice (under any file name) returns the existing Logo.
+        Returns (logo, created).
+        """
+        digest = logo_utils.file_hash(fileobj)
+        existing = self.filter(hash=digest).first()
+        if existing is not None:
+            return existing, False
+
+        name = os.path.basename(name or getattr(fileobj, 'name', '') or f'{digest[:12]}.png')
+        logo = self.model(hash=digest)
+        logo.image.save(name, fileobj, save=False)
+        logo.refresh_metadata(save=False)
+        try:
+            with transaction.atomic():
+                logo.save()
+        except IntegrityError:
+            # Another request created the same logo concurrently
+            logo.image.delete(save=False)
+            return self.get(hash=digest), False
+        return logo, True
+
+
+class Logo(models.Model):
+    """A logo image shared by any number of SystemVersions and Organizations."""
+    image = ThumbnailerField(upload_to='logos/')
+    hash = models.CharField(max_length=64, unique=True,
+                            help_text="SHA-256 hash of the file contents")
+    filesize = models.PositiveIntegerField(blank=True, null=True, help_text="File size in bytes")
+    width = models.IntegerField(blank=True, null=True)
+    height = models.IntegerField(blank=True, null=True)
+    color1 = ColorField(format="hex", blank=True, null=True, help_text="The most prominent color of the logo")
+    color2 = ColorField(format="hex", blank=True, null=True, help_text="The second most prominent color")
+    color3 = ColorField(format="hex", blank=True, null=True, help_text="The third most prominent color")
+    description = models.TextField(blank=True, help_text="Description of the logo's appearance")
+    mascot = models.CharField(max_length=50, blank=True, db_index=True,
+                              help_text="Animal mascot in the logo (e.g. 'elephant'), blank if none")
+    created = models.DateTimeField(auto_now_add=True)
+    modified = models.DateTimeField(auto_now=True)
+
+    objects = LogoManager()
+
+    class Meta:
+        ordering = ('image',)
+
+    def __str__(self):
+        return self.image.name or f'Logo #{self.pk}'
+
+    @property
+    def ext(self) -> str:
+        if not self.image:
+            return ''
+        return os.path.splitext(self.image.name)[1].lstrip('.').upper()
+
+    @property
+    def colors(self) -> list[str]:
+        """The non-empty extracted colors, most prominent first."""
+        return [c for c in (self.color1, self.color2, self.color3) if c]
+
+    def refresh_metadata(self, save: bool = True) -> None:
+        """Recompute hash, file size, dimensions, and colors from the image file."""
+        # Read through storage, not the FieldFile, so its file object is left untouched
+        with self.image.storage.open(self.image.name, 'rb') as fh:
+            self.hash = logo_utils.file_hash(fh)
+        self.filesize = self.image.size
+        path = self.image.path
+        try:
+            self.width, self.height = logo_utils.extract_dimensions(path)
+        except Exception:
+            LOG.warning("Could not determine dimensions of logo %r", self.image.name, exc_info=True)
+        try:
+            colors = [logo_utils.color_to_hex(c) for c in logo_utils.extract_colors(path, count=3)]
+        except Exception:
+            LOG.warning("Could not extract colors of logo %r", self.image.name, exc_info=True)
+        else:
+            colors += [None] * (3 - len(colors))
+            self.color1, self.color2, self.color3 = colors
+        if save:
+            self.save()
+
+
+@receiver(post_delete, sender=Logo)
+def logo_post_delete(sender, instance, **kwargs):
+    """Remove the image file once its Logo row is gone."""
+    if instance.image:
+        try:
+            instance.image.delete(save=False)
+        except Exception:
+            LOG.warning("Could not delete logo file %r", instance.image.name)
+
+
+def delete_orphaned_logos(logo_ids) -> int:
+    """Delete the Logos in *logo_ids* that no SystemVersion or Organization references."""
+    orphans = Logo.objects.filter(
+        pk__in=list(logo_ids), systemversion_set__isnull=True, organization_set__isnull=True,
+    )
+    count = 0
+    for logo in orphans:
+        logo.delete()
+        count += 1
+    return count
 
 
 # ==============================================
 # LogoMixin
 # ==============================================
 class LogoMixin(models.Model):
-    logo = ThumbnailerField(blank=True, upload_to='logos/')
-    logo_color = ColorField(format="hex", blank=True, null=True, help_text="The color of the logo")
-    logo_width = models.IntegerField(blank=True, null=True)
-    logo_height = models.IntegerField(blank=True, null=True)
+    logo = models.ForeignKey(Logo, blank=True, null=True, on_delete=models.SET_NULL,
+                             related_name='%(class)s_set')
 
     class Meta:
         abstract = True
 
     @property
     def logo_ext(self):
-        import os
-        if not self.logo:
-            return ''
-        return os.path.splitext(self.logo.name)[1].lstrip('.').upper()
-
-    def save(self, *args, **kwargs):
-        super().save(*args, **kwargs)
-
-        # print(f"Logo({self.pk}) -> {self.logo} [{self.logo_color}]")
-        if self.logo and self.logo_width is None:
-            try:
-                path = self.logo.path
-                w, h = extract_dimensions(path)
-                color = color_to_hex(extract_color(path))
-                self.logo_width = w
-                self.logo_height = h
-                self.logo_color = color
-                self.__class__.objects.filter(pk=self.pk).update(
-                    logo_width=w,
-                    logo_height=h,
-                    logo_color=color,
-                )
-            except Exception:
-                pass
+        return self.logo.ext if self.logo else ''
 
 # ==============================================
 # CitationUrl
@@ -1085,6 +1172,7 @@ __all__ = (
     'Feature',
     'FeatureOption',
     'FlatPageMeta',
+    'Logo',
     'Organization',
     'RepositoryInfo',
     'RepositorySnapshot',
@@ -1153,18 +1241,18 @@ def systemversion_pre_save(sender, **kwargs):
 
 @receiver(pre_delete, sender=System)
 def system_pre_delete(sender, instance, **kwargs):
-    """Remove logo files for every version of the system before cascade-deletion.
+    """Remember the system's Logos before its versions are cascade-deleted.
 
     Runs in pre_delete so the SystemVersion rows are still queryable.
-    Deduplicates by file name so shared logos are only deleted once.
     """
-    seen: set[str] = set()
-    for sv in instance.versions.exclude(logo=''):
-        name = sv.logo.name if sv.logo else ''
-        if not name or name in seen:
-            continue
-        seen.add(name)
-        try:
-            sv.logo.delete(save=False)
-        except Exception:
-            LOG.warning("Could not delete logo file %r for system %r", name, instance.slug)
+    instance._logo_ids = set(
+        instance.versions.filter(logo__isnull=False).values_list('logo_id', flat=True)
+    )
+
+
+@receiver(post_delete, sender=System)
+def system_post_delete(sender, instance, **kwargs):
+    """Delete the system's Logos (and files) that no other version or organization uses."""
+    logo_ids = getattr(instance, '_logo_ids', None)
+    if logo_ids:
+        delete_orphaned_logos(logo_ids)

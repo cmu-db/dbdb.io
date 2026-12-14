@@ -9,7 +9,7 @@ from django.test import TestCase
 from django.urls import reverse
 from PIL import Image
 
-from dbdb.core.models import Organization, SystemVersion
+from dbdb.core.models import Logo, Organization, SystemVersion
 from dbdb.core.utils.twitter_card import create_twitter_card
 
 
@@ -71,7 +71,7 @@ class TwitterCardCreationTestCase(TestCase):
             f.write(_tiny_png())
 
         org = Organization(name='Ol Dirty Bastard', slug='odb')
-        org.logo = _FakeLogo(logo_path)
+        org.logo = Logo(image=_FakeLogo(logo_path))
 
         with self.settings(OG_CARD_ROOT=self._tmp.name):
             card = create_twitter_card(org)
@@ -136,34 +136,30 @@ class CreateTwitterCardsCommandTestCase(TestCase):
 
 class OrganizationCardSignalTestCase(TestCase):
 
-    def _make_org_mock(self, original_logo, current_logo_name):
+    def _make_org_mock(self, original_logo_id, current_logo_id):
         org = MagicMock(spec=Organization)
-        org._original_logo = original_logo
-        if current_logo_name:
-            org.logo.__bool__ = MagicMock(return_value=True)
-            org.logo.name = current_logo_name
-        else:
-            org.logo.__bool__.return_value = False
+        org._original_logo = original_logo_id
+        org.logo_id = current_logo_id
         return org
 
     @patch('dbdb.core.utils.twitter_card.create_twitter_card')
     def test_card_regenerated_when_logo_changes(self, mock_create):
         from dbdb.core.signals import _org_regen_card_on_logo_change
-        org = self._make_org_mock(original_logo='', current_logo_name='logos/gza.png')
+        org = self._make_org_mock(original_logo_id=None, current_logo_id=7)
         _org_regen_card_on_logo_change(sender=Organization, instance=org, created=False)
         mock_create.assert_called_once_with(org)
 
     @patch('dbdb.core.utils.twitter_card.create_twitter_card')
     def test_card_not_regenerated_when_logo_unchanged(self, mock_create):
         from dbdb.core.signals import _org_regen_card_on_logo_change
-        org = self._make_org_mock(original_logo='logos/gza.png', current_logo_name='logos/gza.png')
+        org = self._make_org_mock(original_logo_id=7, current_logo_id=7)
         _org_regen_card_on_logo_change(sender=Organization, instance=org, created=False)
         mock_create.assert_not_called()
 
     @patch('dbdb.core.utils.twitter_card.create_twitter_card')
     def test_card_not_regenerated_when_no_logo(self, mock_create):
         from dbdb.core.signals import _org_regen_card_on_logo_change
-        org = self._make_org_mock(original_logo='', current_logo_name=None)
+        org = self._make_org_mock(original_logo_id=None, current_logo_id=None)
         _org_regen_card_on_logo_change(sender=Organization, instance=org, created=False)
         mock_create.assert_not_called()
 
@@ -188,7 +184,8 @@ class OrganizationViewMetaTestCase(TestCase):
 
     def test_og_image_present_when_card_file_exists(self):
         # Give the org a logo value so get_meta_image() doesn't bail early
-        Organization.objects.filter(pk=self.org.pk).update(logo='logos/fake.png')
+        logo = Logo.objects.create(image='logos/fake.png', hash='f' * 64)
+        Organization.objects.filter(pk=self.org.pk).update(logo=logo)
         with tempfile.TemporaryDirectory() as tmp:
             card_dir = os.path.join(tmp, 'org')
             os.makedirs(card_dir)

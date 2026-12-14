@@ -1155,6 +1155,7 @@ class BrowseView(MetadataMixin, View):
         results = results.annotate(
             name=F('system__name'),
             slug=F('system__slug'),
+            logo_image=F('logo__image'),
             system_tags=JSONBAgg(JSONObject(name=F('tags__name'), slug=F('tags__slug'), icon=F('tags__icon')), filter=Q(tags__isnull=False), distinct=True)
         )
 
@@ -1219,7 +1220,7 @@ class BrowseView(MetadataMixin, View):
                 key = 'col_' + col_id.replace('-', '_')
                 results = results.annotate(**{key: F(fk_path)})
 
-        value_fields = ['id', 'name', 'slug', 'logo', 'logo_color', 'start_year', 'end_year', 'system_tags', 'created']
+        value_fields = ['id', 'name', 'slug', 'logo_image', 'start_year', 'end_year', 'system_tags', 'created']
         for col in attr_cols:
             value_fields.append('col_' + col.col_id.replace('-', '_'))
         if 'developer-orgs' in active_col_ids:

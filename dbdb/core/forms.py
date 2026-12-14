@@ -12,6 +12,7 @@ from turnstile.fields import TurnstileField
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.core.files.uploadedfile import UploadedFile
 from django.core.validators import URLValidator
 from django.forms import formset_factory, widgets
 
@@ -299,6 +300,22 @@ class SystemVersionForm(forms.ModelForm):
         required=False, label='Twitter/X URL',
         widget=forms.URLInput(attrs={'class': 'form-control'}))
 
+    # Not the model's Logo FK: the edit view turns an upload into a (deduplicated)
+    # Logo via Logo.objects.get_or_create_from_file(). FileField rather than
+    # ImageField because Pillow cannot validate SVG logos.
+    logo = forms.FileField(required=False, widget=forms.ClearableFileInput)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Show the current logo so the widget offers the "Clear" checkbox
+        if self.instance.pk and self.instance.logo:
+            self.initial['logo'] = self.instance.logo.image
+
+    def clean_logo(self):
+        # Only a newly uploaded file counts; an unchanged field returns the initial FieldFile
+        value = self.cleaned_data.get('logo')
+        return value if isinstance(value, UploadedFile) else None
+
     def clean_twitter_url(self):
         url = self.cleaned_data.get('twitter_url', '').strip()
         if not url:
@@ -311,7 +328,6 @@ class SystemVersionForm(forms.ModelForm):
     class Meta:
         model = SystemVersion
         fields = [
-            'logo',
             'description',
             'description_citations',
             'history',

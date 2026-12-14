@@ -34,7 +34,7 @@ def _org_capture_logo(sender, instance, **kwargs):
     if instance.pk:
         instance._original_logo = (
             Organization.objects.filter(pk=instance.pk)
-            .values_list('logo', flat=True)
+            .values_list('logo_id', flat=True)
             .first()
         )
     else:
@@ -42,9 +42,9 @@ def _org_capture_logo(sender, instance, **kwargs):
 
 
 def _org_regen_card_on_logo_change(sender, instance, created, **kwargs):
-    """Regenerate twitter card if the logo field changed."""
+    """Regenerate twitter card if the organization now points at a different Logo."""
     original = getattr(instance, '_original_logo', None)
-    current = instance.logo.name if instance.logo else None
+    current = instance.logo_id
     if current and original != current:
         from dbdb.core.utils.twitter_card import create_twitter_card
         try:

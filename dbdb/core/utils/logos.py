@@ -1,8 +1,67 @@
+import hashlib
 import io
+import json
+import logging
+import math
+import re
 import xml.etree.ElementTree as ET
 from collections import Counter
 
+from ollama import chat
 from PIL import Image
+
+LOG = logging.getLogger(__name__)
+
+# Minimum Euclidean RGB distance between the extracted logo colors, so that
+# anti-aliased shades of the same color are not reported as separate colors.
+MIN_COLOR_DISTANCE = 60
+
+# Number of most-common colors considered as candidates for the secondary colors.
+SECONDARY_COLOR_POOL = 200
+
+
+def file_hash(fileobj) -> str:
+    """Return the SHA-256 hex digest of a file object's contents (reads from the start)."""
+    digest = hashlib.sha256()
+    if hasattr(fileobj, 'seek'):
+        fileobj.seek(0)
+    if hasattr(fileobj, 'chunks'):
+        chunks = fileobj.chunks()
+    else:
+        chunks = iter(lambda: fileobj.read(1024 * 1024), b'')
+    for chunk in chunks:
+        digest.update(chunk)
+    if hasattr(fileobj, 'seek'):
+        fileobj.seek(0)
+    return digest.hexdigest()
+
+
+def load_image(path: str) -> Image.Image:
+    """Open a logo (JPG, PNG, GIF, SVG, ...) as an RGB image.
+
+    SVGs are rasterized with cairosvg; transparent areas are composited onto white.
+    """
+    if path.lower().endswith('.svg'):
+        try:
+            import cairosvg
+        except ImportError:
+            raise ImportError("cairosvg is required for SVG support. Install with: uv add cairosvg")
+        try:
+            png_data = cairosvg.svg2png(url=path)
+        except ValueError:
+            png_data = cairosvg.svg2png(url=path, output_width=200, output_height=200)
+        img = Image.open(io.BytesIO(png_data))
+    else:
+        img = Image.open(path)
+
+    if img.mode != 'RGB':
+        if img.mode == 'RGBA':
+            background = Image.new('RGB', img.size, (255, 255, 255))
+            background.paste(img, mask=img.split()[3])
+            img = background
+        else:
+            img = img.convert('RGB')
+    return img
 
 
 def extract_dimensions(path: str) -> tuple[int, int]:
@@ -43,49 +102,42 @@ def extract_dimensions(path: str) -> tuple[int, int]:
     with Image.open(path) as img:
         return img.width, img.height
 
-def extract_color(image_path: str, exclude_dark: bool = True,
-                  min_saturation: int = 20, top_n: int = 10) -> tuple[int, int, int]:
+def _saturation(color) -> float:
+    r, g, b = color
+    max_val = max(r, g, b)
+    min_val = min(r, g, b)
+    return 0 if max_val == 0 else (max_val - min_val) / max_val
+
+
+def _color_distance(c1, c2) -> float:
+    return math.dist(c1, c2)
+
+
+def extract_colors(image_path: str, count: int = 3, exclude_dark: bool = True,
+                   min_saturation: int = 20, top_n: int = 10) -> list[tuple[int, int, int]]:
     """
-    Extract the most prominent color from an image (logo).
+    Extract up to *count* prominent, visually distinct colors from an image (logo).
+
+    The first color is the most prominent color (same algorithm as before the
+    logo refactor, so existing logo_color values stay consistent). Each further
+    color is the next best-scoring candidate that is at least MIN_COLOR_DISTANCE
+    away from every color already chosen. Fewer than *count* colors are returned
+    when the logo does not have that many distinct colors.
 
     Args:
         image_path: Path to the image file (JPG, PNG, SVG, etc.)
+        count: Maximum number of colors to return
         exclude_dark: If True, excludes very dark colors (like black text)
         min_saturation: Minimum saturation threshold (0-255) to filter out grays/blacks
-        top_n: Number of top colors to consider
+        top_n: Number of top colors to consider for the primary color
 
     Returns:
-        Tuple of (R, G, B) representing the most prominent color
+        List of (R, G, B) tuples, most prominent first
     """
-
-    # Handle SVG files by converting to PNG first
-    if image_path.lower().endswith('.svg'):
-        try:
-            import cairosvg
-            try:
-                png_data = cairosvg.svg2png(url=image_path)
-            except ValueError:
-                png_data = cairosvg.svg2png(url=image_path, output_width=200, output_height=200)
-            img = Image.open(io.BytesIO(png_data))
-        except ImportError:
-            raise ImportError("cairosvg is required for SVG support. Install with: pip install cairosvg")
-    else:
-        img = Image.open(image_path)
-
-    # Convert to RGB if necessary (handles RGBA, P, etc.)
-    if img.mode != 'RGB':
-        # For images with transparency, paste on white background
-        if img.mode == 'RGBA':
-            background = Image.new('RGB', img.size, (255, 255, 255))
-            background.paste(img, mask=img.split()[3])  # Use alpha channel as mask
-            img = background
-        else:
-            img = img.convert('RGB')
+    img = load_image(image_path)
 
     # Resize for faster processing (maintain aspect ratio)
     img.thumbnail((200, 200))
-
-    # Get all pixels
     pixels = list(img.getdata())
 
     # Filter out colors based on criteria
@@ -95,19 +147,13 @@ def extract_color(image_path: str, exclude_dark: bool = True,
         if r > 240 and g > 240 and b > 240:
             continue
 
-        # Calculate saturation to filter out black/gray text
-        max_val = max(r, g, b)
-        min_val = min(r, g, b)
-        saturation = 0 if max_val == 0 else (max_val - min_val) / max_val * 255
-
         if exclude_dark:
             # Exclude very dark colors (likely text)
             brightness = (r + g + b) / 3
-            if brightness < 50:  # Very dark
+            if brightness < 50:
                 continue
-
             # Exclude low saturation colors (grays, blacks)
-            if saturation < min_saturation:
+            if _saturation((r, g, b)) * 255 < min_saturation:
                 continue
 
         filtered_pixels.append((r, g, b))
@@ -115,39 +161,110 @@ def extract_color(image_path: str, exclude_dark: bool = True,
     # If we filtered everything out, fall back to original pixels (excluding white)
     if not filtered_pixels:
         filtered_pixels = [(r, g, b) for r, g, b in pixels
-                          if not (r > 240 and g > 240 and b > 240)]
+                           if not (r > 240 and g > 240 and b > 240)]
 
     # If still empty, return a default color
     if not filtered_pixels:
-        return (100, 100, 100)
+        return [(100, 100, 100)]
 
-    # Count color frequencies
     color_counts = Counter(filtered_pixels)
 
-    # Get top N most common colors
+    def score(item):
+        color, n = item
+        # Score based on both frequency and saturation, to favor vibrant brand colors
+        return n * (1 + _saturation(color))
+
+    # Primary color: best score among the top_n most common colors
     top_colors = color_counts.most_common(top_n)
+    chosen = [max(top_colors, key=score)[0]]
 
-    # From top colors, pick the one with highest saturation
-    # This helps select vibrant brand colors over muted ones
-    best_color = None
-    best_score = -1
+    # Secondary colors: best-scoring distinct candidates from a wider pool
+    candidates = sorted(color_counts.most_common(SECONDARY_COLOR_POOL), key=score, reverse=True)
+    for color, _ in candidates:
+        if len(chosen) >= count:
+            break
+        if all(_color_distance(color, c) >= MIN_COLOR_DISTANCE for c in chosen):
+            chosen.append(color)
 
-    for color, count in top_colors:
-        r, g, b = color
-        max_val = max(r, g, b)
-        min_val = min(r, g, b)
-        saturation = 0 if max_val == 0 else (max_val - min_val) / max_val
+    return chosen[:count]
 
-        # Score based on both frequency and saturation
-        score = count * (1 + saturation)
 
-        if score > best_score:
-            best_score = score
-            best_color = color
-
-    return best_color if best_color else top_colors[0][0]
+def extract_color(image_path: str, exclude_dark: bool = True,
+                  min_saturation: int = 20, top_n: int = 10) -> tuple[int, int, int]:
+    """Return the single most prominent color of an image (see extract_colors)."""
+    return extract_colors(image_path, count=1, exclude_dark=exclude_dark,
+                          min_saturation=min_saturation, top_n=top_n)[0]
 
 
 def color_to_hex(rgb: tuple[int, int, int]) -> str:
     """Convert RGB tuple to hex color string."""
     return '#{:02x}{:02x}{:02x}'.format(*rgb)
+
+
+# ==============================================
+# Logo descriptions (Ollama)
+# ==============================================
+
+LOGO_DESCRIPTION_SCHEMA = {
+    'type': 'object',
+    'properties': {
+        'description': {'type': 'string'},
+        'mascot': {'type': 'string'},
+    },
+    'required': ['description', 'mascot'],
+}
+
+LOGO_DESCRIPTION_PROMPT = (
+    "You are describing the logo of a database management system{name}.\n"
+    "Describe what the logo looks like in one to three sentences: whether it is a "
+    "wordmark, an icon/symbol, or both; the main shapes; the colors; and any text.\n"
+    "Then decide whether the logo uses an animal mascot (a recognizable animal or "
+    "animal character, e.g. a bird, elephant, seal, dolphin, or bee). If it does, "
+    "set 'mascot' to the kind of animal as a single lower-case word "
+    "(e.g. \"bird\", \"elephant\", \"seal\"). If it does not, set 'mascot' to an empty string.\n"
+    "Respond only with JSON matching the requested schema."
+)
+
+
+def _image_png_bytes(path: str, max_size: int = 512) -> bytes:
+    img = load_image(path)
+    img.thumbnail((max_size, max_size))
+    buf = io.BytesIO()
+    img.save(buf, format='PNG')
+    return buf.getvalue()
+
+
+def describe_logo(path: str, *, model: str, name: str = '', temperature: float = 0.2) -> dict:
+    """
+    Use a local vision-capable Ollama model to describe a logo image.
+
+    Args:
+        path: Path to the logo file (SVGs are rasterized first).
+        model: Ollama model name; must accept images.
+        name: Optional system/organization name to give the model context.
+
+    Returns:
+        {'description': str, 'mascot': str} where mascot is a lower-case animal
+        name, or '' when the logo has no animal mascot.
+    """
+    prompt = LOGO_DESCRIPTION_PROMPT.format(name=f" called '{name}'" if name else '')
+    resp = chat(
+        model,
+        messages=[{'role': 'user', 'content': prompt, 'images': [_image_png_bytes(path)]}],
+        format=LOGO_DESCRIPTION_SCHEMA,
+        options={'temperature': temperature},
+    )
+    content = resp.message.content or ''
+    # Remove <think> blocks that some models (e.g. qwen) emit
+    content = re.sub(r'<think>.*?</think>', '', content, flags=re.DOTALL).strip()
+    try:
+        data = json.loads(content)
+    except json.JSONDecodeError:
+        raise ValueError(f"Unexpected logo description response from {model!r}: {content!r}")
+
+    description = str(data.get('description') or '').strip()
+    mascot = str(data.get('mascot') or '').strip().lower()
+    if mascot in ('none', 'no', 'n/a', 'null', 'false'):
+        mascot = ''
+    LOG.debug("describe_logo(%s) -> mascot=%r description=%r", path, mascot, description)
+    return {'description': description, 'mascot': mascot}

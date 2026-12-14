@@ -1,6 +1,15 @@
 from django import template
 
+from dbdb.core.models import Logo
+
 register = template.Library()
+
+
+def _logo_file(logo):
+    """Accept a Logo, a ThumbnailerFieldFile, or a raw path string; return the file/path."""
+    if isinstance(logo, Logo):
+        return logo.image
+    return logo
 
 
 @register.inclusion_tag("components/_system_logo.html")
@@ -13,15 +22,16 @@ def system_logo(version, system):
     based on aspect ratio.
     When no logo: falls back to the mono-tile initials box.
     """
-    logo = version.logo
+    logo_obj = version.logo
+    logo = logo_obj.image if logo_obj else None
     logo_url = None
     is_svg = False
     is_tall = False
     if logo:
         logo_url = logo.url
         is_svg = logo_url.lower().endswith('.svg')
-        h = getattr(version, 'logo_height', 0) or 0
-        w = getattr(version, 'logo_width', 0) or 0
+        h = logo_obj.height or 0
+        w = logo_obj.width or 0
         is_tall = h > w
     return {
         'logo': logo,
@@ -39,12 +49,13 @@ def mono_tile(logo, name:str, alias:str='thumb', extra_classes:str='', lazy:bool
     Renders a mono-tile box containing either a system logo image or the
     system's initial letter as a fallback.
 
-    logo         – ThumbnailerFieldFile or raw string path (from .values())
+    logo         – Logo, ThumbnailerFieldFile, or raw string path (from .values())
     name         – Display name; first letter used as fallback initial
     alias        – easy-thumbnails alias for resizing (default: 'thumb')
     extra_classes – Additional CSS classes appended to the outer <span>
     lazy         – Whether to add loading="lazy" to the <img> tag
     """
+    logo = _logo_file(logo)
     logo_url = None
     is_svg = False
     if logo:

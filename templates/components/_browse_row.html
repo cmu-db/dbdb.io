@@ -7,7 +7,7 @@
     data-start-year="{{ result.start_year|default:'' }}"
     data-end-year="{{ result.end_year|default:'' }}">
     <td class="r-logo">
-        {% mono_tile result.logo result.name 'recent' %}
+        {% mono_tile result.logo_image result.name 'recent' %}
     </td>
     <td data-sort-val="{{ result.name }}">
         <a href="{% url 'system' result.slug %}" class="r-name">{{ result.name }}</a>

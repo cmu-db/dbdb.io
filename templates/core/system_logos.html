@@ -22,24 +22,30 @@
                 <th>Revision</th>
                 <th class="d-none d-lg-table-cell">Format</th>
                 <th class="d-none d-lg-table-cell">Colors</th>
+                <th class="d-none d-lg-table-cell">Hash</th>
                 <th class="text-end">File Download</th>
             </tr>
         </thead>
         <tbody>
             {% for version in versions %}
                 {% partialdef dimensions %}
-                    <span class="logo-ver-ext">{{ version.logo_ext }}</span>
-                    {% if version.logo_width and version.logo_height %}
-                    <span class="logo-ver-dim ms-1">&bullet; {{ version.logo_width }}&times;{{ version.logo_height }}</span>
+                    <span class="logo-ver-ext">{{ version.logo.ext }}</span>
+                    {% if version.logo.width and version.logo.height %}
+                    <span class="logo-ver-dim ms-1">&bullet; {{ version.logo.width }}&times;{{ version.logo.height }}</span>
                     {% endif %}
                 {% endpartialdef %}
                 {% partialdef color %}
-                    {% if version.logo_color %}
-                    <span class="logo-swatch" style="--swatch-color: {{ version.logo_color }};"></span>
-                    <span class="logo-ver-ext ms-1">{{ version.logo_color }}</span>
-                    {% else %}
+                    {% for color in version.logo.colors %}
+                    <span class="d-inline-block text-nowrap me-2">
+                        <span class="logo-swatch" style="--swatch-color: {{ color }};"></span>
+                        <span class="logo-ver-ext ms-1">{{ color }}</span>
+                    </span>
+                    {% empty %}
                     <span class="text-muted">&mdash;</span>
-                    {% endif %}
+                    {% endfor %}
+                {% endpartialdef %}
+                {% partialdef hash %}
+                    <code class="logo-ver-hash" title="SHA-256: {{ version.logo.hash }}">{{ version.logo.hash|slice:":12" }}</code>
                 {% endpartialdef %}
             <tr>
                 <td class="logo-ver-num"></td>
@@ -57,6 +63,9 @@
                 <td class="d-none d-lg-table-cell">
                     {% partial color %}
                 </td>
+                <td class="d-none d-lg-table-cell">
+                    {% partial hash %}
+                </td>
                 <td class="text-end">
                     <div class="d-sm-block d-lg-none">
                         {% partial dimensions %}
@@ -64,14 +73,17 @@
                     <div class="d-sm-block d-lg-none">
                         {% partial color %}
                     </div>
-                    <a href="{{ version.logo.url }}" download class="btn btn-edit text-nowrap">
+                    <div class="d-sm-block d-lg-none">
+                        {% partial hash %}
+                    </div>
+                    <a href="{{ version.logo.image.url }}" download class="btn btn-edit text-nowrap">
                         <i class="fa-solid fa-download"></i> Download
                     </a>
                 </td>
             </tr>
             {% empty %}
             <tr>
-                <td colspan="6" class="text-muted text-center">No logo versions found.</td>
+                <td colspan="7" class="text-muted text-center">No logo versions found.</td>
             </tr>
             {% endfor %}
         </tbody>
