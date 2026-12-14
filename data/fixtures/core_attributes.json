@@ -105,6 +105,21 @@
     }
   },
   {
+    "model": "core.attribute",
+    "pk": 8,
+    "fields": {
+      "slug": "logo-mascot",
+      "name": "Logo Mascot",
+      "description": "Broad category of the main object pictured in a system's logo.",
+      "icon": "fa-solid fa-paw",
+      "sv_field": "",
+      "search_text": "",
+      "created": "2026-12-13T12:00:00.000Z",
+      "modified": "2026-12-13T12:00:00.000Z",
+      "citations": []
+    }
+  },
+  {
     "model": "core.attributeoption",
     "pk": 1,
     "fields": {
@@ -2486,6 +2501,306 @@
       "icon": "fa-solid fa-server",
       "created": "2026-06-07T20:28:13.894Z",
       "modified": "2026-06-07T20:28:13.894Z",
+      "citations": []
+    }
+  },
+  {
+    "model": "core.attributeoption",
+    "pk": 164,
+    "fields": {
+      "attribute": 8,
+      "slug": "bird",
+      "name": "Bird",
+      "url": "",
+      "description": "Any kind of bird, such as an eagle, owl, duck, hummingbird, raven, or crane (the bird).",
+      "icon": "fa-solid fa-crow",
+      "created": "2026-12-13T12:00:00.000Z",
+      "modified": "2026-12-13T12:00:00.000Z",
+      "citations": []
+    }
+  },
+  {
+    "model": "core.attributeoption",
+    "pk": 165,
+    "fields": {
+      "attribute": 8,
+      "slug": "mammal",
+      "name": "Mammal",
+      "url": "",
+      "description": "Any mammal, such as an elephant, dog, cat, tiger, bear, dolphin, whale, or seal.",
+      "icon": "fa-solid fa-paw",
+      "created": "2026-12-13T12:00:00.000Z",
+      "modified": "2026-12-13T12:00:00.000Z",
+      "citations": []
+    }
+  },
+  {
+    "model": "core.attributeoption",
+    "pk": 166,
+    "fields": {
+      "attribute": 8,
+      "slug": "fish",
+      "name": "Fish",
+      "url": "",
+      "description": "Any fish, such as a pufferfish or shark.",
+      "icon": "fa-solid fa-fish",
+      "created": "2026-12-13T12:00:00.000Z",
+      "modified": "2026-12-13T12:00:00.000Z",
+      "citations": []
+    }
+  },
+  {
+    "model": "core.attributeoption",
+    "pk": 167,
+    "fields": {
+      "attribute": 8,
+      "slug": "reptile",
+      "name": "Reptile",
+      "url": "",
+      "description": "Any reptile, such as a snake, cobra, crocodile, turtle, or dinosaur.",
+      "icon": "fa-solid fa-worm",
+      "created": "2026-12-13T12:00:00.000Z",
+      "modified": "2026-12-13T12:00:00.000Z",
+      "citations": []
+    }
+  },
+  {
+    "model": "core.attributeoption",
+    "pk": 168,
+    "fields": {
+      "attribute": 8,
+      "slug": "insect",
+      "name": "Insect",
+      "url": "",
+      "description": "Insects and spiders, such as a bee, ant, beetle, butterfly, cockroach, dragonfly, or spider.",
+      "icon": "fa-solid fa-bug",
+      "created": "2026-12-13T12:00:00.000Z",
+      "modified": "2026-12-13T12:00:00.000Z",
+      "citations": []
+    }
+  },
+  {
+    "model": "core.attributeoption",
+    "pk": 169,
+    "fields": {
+      "attribute": 8,
+      "slug": "other-animal",
+      "name": "Other Animal",
+      "url": "",
+      "description": "Any other animal, such as an octopus, crab, or frog.",
+      "icon": "fa-solid fa-shrimp",
+      "created": "2026-12-13T12:00:00.000Z",
+      "modified": "2026-12-13T12:00:00.000Z",
+      "citations": []
+    }
+  },
+  {
+    "model": "core.attributeoption",
+    "pk": 170,
+    "fields": {
+      "attribute": 8,
+      "slug": "mythical",
+      "name": "Mythical Creature",
+      "url": "",
+      "description": "Mythical or supernatural creatures, such as a dragon, unicorn, phoenix, ghost, or devil.",
+      "icon": "fa-solid fa-dragon",
+      "created": "2026-12-13T12:00:00.000Z",
+      "modified": "2026-12-13T12:00:00.000Z",
+      "citations": []
+    }
+  },
+  {
+    "model": "core.attributeoption",
+    "pk": 171,
+    "fields": {
+      "attribute": 8,
+      "slug": "person",
+      "name": "Person",
+      "url": "",
+      "description": "People or human body parts, such as a person, face, head, eye, hand, brain, ninja, or diver.",
+      "icon": "fa-solid fa-user",
+      "created": "2026-12-13T12:00:00.000Z",
+      "modified": "2026-12-13T12:00:00.000Z",
+      "citations": []
+    }
+  },
+  {
+    "model": "core.attributeoption",
+    "pk": 172,
+    "fields": {
+      "attribute": 8,
+      "slug": "plant",
+      "name": "Plant",
+      "url": "",
+      "description": "Plants, such as a leaf, tree, flower, grass, acorn, or pine cone.",
+      "icon": "fa-solid fa-leaf",
+      "created": "2026-12-13T12:00:00.000Z",
+      "modified": "2026-12-13T12:00:00.000Z",
+      "citations": []
+    }
+  },
+  {
+    "model": "core.attributeoption",
+    "pk": 173,
+    "fields": {
+      "attribute": 8,
+      "slug": "food",
+      "name": "Food",
+      "url": "",
+      "description": "Food and drink, such as an avocado, apple, berry, coffee cup, pancake, or bagel.",
+      "icon": "fa-solid fa-apple-whole",
+      "created": "2026-12-13T12:00:00.000Z",
+      "modified": "2026-12-13T12:00:00.000Z",
+      "citations": []
+    }
+  },
+  {
+    "model": "core.attributeoption",
+    "pk": 174,
+    "fields": {
+      "attribute": 8,
+      "slug": "nature",
+      "name": "Nature",
+      "url": "",
+      "description": "Natural elements, such as a flame, cloud, snowflake, lightning bolt, mountain, wave, water drop, rock, or feather.",
+      "icon": "fa-solid fa-mountain-sun",
+      "created": "2026-12-13T12:00:00.000Z",
+      "modified": "2026-12-13T12:00:00.000Z",
+      "citations": []
+    }
+  },
+  {
+    "model": "core.attributeoption",
+    "pk": 175,
+    "fields": {
+      "attribute": 8,
+      "slug": "space",
+      "name": "Space",
+      "url": "",
+      "description": "Celestial objects, such as the sun, a star, planet, crescent moon, or globe.",
+      "icon": "fa-solid fa-moon",
+      "created": "2026-12-13T12:00:00.000Z",
+      "modified": "2026-12-13T12:00:00.000Z",
+      "citations": []
+    }
+  },
+  {
+    "model": "core.attributeoption",
+    "pk": 176,
+    "fields": {
+      "attribute": 8,
+      "slug": "science",
+      "name": "Science",
+      "url": "",
+      "description": "Science symbols, such as an atom, molecule, DNA helix, or flask.",
+      "icon": "fa-solid fa-atom",
+      "created": "2026-12-13T12:00:00.000Z",
+      "modified": "2026-12-13T12:00:00.000Z",
+      "citations": []
+    }
+  },
+  {
+    "model": "core.attributeoption",
+    "pk": 177,
+    "fields": {
+      "attribute": 8,
+      "slug": "database",
+      "name": "Database",
+      "url": "",
+      "description": "The classic database symbol: a cylinder, stacked disks, or a server rack.",
+      "icon": "fa-solid fa-database",
+      "created": "2026-12-13T12:00:00.000Z",
+      "modified": "2026-12-13T12:00:00.000Z",
+      "citations": []
+    }
+  },
+  {
+    "model": "core.attributeoption",
+    "pk": 178,
+    "fields": {
+      "attribute": 8,
+      "slug": "technology",
+      "name": "Technology",
+      "url": "",
+      "description": "Technology, such as a robot, gear, chip, network, graph, magnifying glass, document, or folder.",
+      "icon": "fa-solid fa-microchip",
+      "created": "2026-12-13T12:00:00.000Z",
+      "modified": "2026-12-13T12:00:00.000Z",
+      "citations": []
+    }
+  },
+  {
+    "model": "core.attributeoption",
+    "pk": 179,
+    "fields": {
+      "attribute": 8,
+      "slug": "vehicle",
+      "name": "Vehicle",
+      "url": "",
+      "description": "Vehicles, such as a rocket, airplane, ship, sail, bus, hot air balloon, or UFO.",
+      "icon": "fa-solid fa-rocket",
+      "created": "2026-12-13T12:00:00.000Z",
+      "modified": "2026-12-13T12:00:00.000Z",
+      "citations": []
+    }
+  },
+  {
+    "model": "core.attributeoption",
+    "pk": 180,
+    "fields": {
+      "attribute": 8,
+      "slug": "building",
+      "name": "Building",
+      "url": "",
+      "description": "Buildings and structures, such as a tower, house, castle, wall, or bricks.",
+      "icon": "fa-solid fa-building",
+      "created": "2026-12-13T12:00:00.000Z",
+      "modified": "2026-12-13T12:00:00.000Z",
+      "citations": []
+    }
+  },
+  {
+    "model": "core.attributeoption",
+    "pk": 181,
+    "fields": {
+      "attribute": 8,
+      "slug": "object",
+      "name": "Object",
+      "url": "",
+      "description": "Other everyday objects, such as a book, key, padlock, crown, gem, die, hat, chair, or shield.",
+      "icon": "fa-solid fa-key",
+      "created": "2026-12-13T12:00:00.000Z",
+      "modified": "2026-12-13T12:00:00.000Z",
+      "citations": []
+    }
+  },
+  {
+    "model": "core.attributeoption",
+    "pk": 182,
+    "fields": {
+      "attribute": 8,
+      "slug": "shape",
+      "name": "Shape",
+      "url": "",
+      "description": "Geometric or abstract shapes, such as a cube, hexagon, triangle, sphere, arrow, or swirl.",
+      "icon": "fa-solid fa-shapes",
+      "created": "2026-12-13T12:00:00.000Z",
+      "modified": "2026-12-13T12:00:00.000Z",
+      "citations": []
+    }
+  },
+  {
+    "model": "core.attributeoption",
+    "pk": 183,
+    "fields": {
+      "attribute": 8,
+      "slug": "letter",
+      "name": "Letter",
+      "url": "",
+      "description": "A stylized letter or monogram.",
+      "icon": "fa-solid fa-font",
+      "created": "2026-12-13T12:00:00.000Z",
+      "modified": "2026-12-13T12:00:00.000Z",
       "citations": []
     }
   }

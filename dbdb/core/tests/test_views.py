@@ -253,8 +253,8 @@ class AdvancedSearchTestCase(TestCase):
     def test_inputs_quantity(self):
         feature_count = Feature.objects.count()
         attr_count = Attribute.objects.filter(sv_field__gt='').count()
-        # 9 hardcoded groups: country, compatible, embedded, derived, inspired, hosted, developer, acquired-by, supported
-        hardcoded_count = 9
+        # 10 hardcoded groups: country, compatible, embedded, derived, inspired, hosted, developer, acquired-by, supported, mascot
+        hardcoded_count = 10
         expected = feature_count + attr_count + hardcoded_count
 
         response = self.client.get(reverse('browse'))

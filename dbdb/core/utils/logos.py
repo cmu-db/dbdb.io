@@ -205,14 +205,44 @@ def color_to_hex(rgb: tuple[int, int, int]) -> str:
 # Logo descriptions (Ollama)
 # ==============================================
 
-LOGO_DESCRIPTION_SCHEMA = {
-    'type': 'object',
-    'properties': {
-        'description': {'type': 'string'},
-        'mascot': {'type': 'string'},
-    },
-    'required': ['description', 'mascot'],
+# Broad categories for Logo.mascot (so that e.g. 'goshawk', 'crane', and
+# 'hummingbird' can all be found as birds) are the AttributeOptions of this
+# Attribute. Each option's description lists examples given to the model.
+MASCOT_ATTRIBUTE_SLUG = 'logo-mascot'
+
+
+def load_mascot_categories() -> list[tuple[str, str]]:
+    """[(slug, examples)] of the configured mascot categories, ordered by name."""
+    from dbdb.core.models import AttributeOption  # models imports this module
+    return [
+        (slug, description.strip() or name)
+        for slug, name, description in AttributeOption.objects
+        .filter(attribute__slug=MASCOT_ATTRIBUTE_SLUG)
+        .order_by('name')
+        .values_list('slug', 'name', 'description')
+    ]
+
+
+# Mascot names the model returns that we store under a different name
+MASCOT_ALIASES = {
+    'cylinder': 'database',
+    'database cylinder': 'database',
 }
+
+_NO_MASCOT = ('none', 'no', 'n/a', 'null', 'false', 'text', 'wordmark')
+
+
+def logo_description_schema(slugs) -> dict:
+    """JSON schema for describe_logo(); the category is limited to the given slugs."""
+    return {
+        'type': 'object',
+        'properties': {
+            'description': {'type': 'string'},
+            'mascot': {'type': 'string'},
+            'mascot_category': {'type': 'string', 'enum': list(slugs) + ['']},
+        },
+        'required': ['description', 'mascot', 'mascot_category'],
+    }
 
 LOGO_DESCRIPTION_PROMPT = (
     "You are describing the logo of a database management system{name}.\n"
@@ -220,14 +250,54 @@ LOGO_DESCRIPTION_PROMPT = (
     "wordmark, an icon/symbol, or both; the main shapes; the colors; and any text.\n"
     "Then identify the logo's mascot: the main object or figure pictured in the logo's "
     "icon/symbol, whatever it is. It may be an animal (e.g. an elephant, dolphin, seal, "
-    "bird, or bee) or any other object (e.g. a feather, leaf, flame, cylinder, or key). "
+    "bird, or bee) or any other object (e.g. a feather, leaf, flame, or key). "
     "Set 'mascot' to what it is as a short lower-case singular noun of one or two words, "
     "without colors or other adjectives (e.g. \"elephant\", \"feather\", \"leaf\", not "
-    "\"blue feather\"). Name the specific kind of animal when it is one. Ignore letters "
-    "and text, and generic shapes such as circles, squares, or abstract swirls. "
-    "If the logo is only text or only generic shapes, set 'mascot' to an empty string.\n"
+    "\"blue feather\"). Name the specific kind of animal when it is one. "
+    "If the symbol is a cylinder, or a stack of disks, set 'mascot' to \"database\". "
+    "If the symbol is only a geometric shape or a stylized letter, set 'mascot' to that "
+    "shape or letter (e.g. \"hexagon\", \"q\"). "
+    "If the logo is only text with no separate symbol, set 'mascot' to an empty string.\n"
+    "{category_instructions}"
     "Respond only with JSON matching the requested schema."
 )
+
+
+
+def _category_instructions(categories, judging_from: str = 'the logo itself') -> str:
+    guide = '\n'.join(f"- {slug}: {examples}" for slug, examples in categories)
+    return (
+        "Set 'mascot_category' to the one category below that fits the mascot best, "
+        f"judging from {judging_from} (e.g. a crane drawn as a bird is 'bird', a crane "
+        "drawn as a machine is 'object'), or to an empty string when 'mascot' is empty:\n"
+        f"{guide}\n"
+    )
+
+
+def normalize_mascot(mascot) -> str:
+    """Lower-case, single-spaced mascot name with aliases applied ('' for no mascot)."""
+    mascot = ' '.join(str(mascot or '').lower().split()).strip('.')
+    if mascot in _NO_MASCOT:
+        return ''
+    return MASCOT_ALIASES.get(mascot, mascot)
+
+
+def normalize_mascot_category(category, mascot: str, slugs) -> str:
+    """A slug from `slugs`, or '' when unknown or when there is no mascot."""
+    category = str(category or '').strip().lower().replace(' ', '-')
+    if not mascot or category not in slugs:
+        return ''
+    return category
+
+
+def _parse_json_response(resp, model: str) -> dict:
+    content = resp.message.content or ''
+    # Remove <think> blocks that some models (e.g. qwen) emit
+    content = re.sub(r'<think>.*?</think>', '', content, flags=re.DOTALL).strip()
+    try:
+        return json.loads(content)
+    except json.JSONDecodeError:
+        raise ValueError(f"Unexpected logo description response from {model!r}: {content!r}")
 
 
 def _image_png_bytes(path: str, max_size: int = 512) -> bytes:
@@ -238,7 +308,8 @@ def _image_png_bytes(path: str, max_size: int = 512) -> bytes:
     return buf.getvalue()
 
 
-def describe_logo(path: str, *, model: str, name: str = '', temperature: float = 0.2) -> dict:
+def describe_logo(path: str, *, model: str, name: str = '', categories=None,
+                  temperature: float = 0.2) -> dict:
     """
     Use a local vision-capable Ollama model to describe a logo image.
 
@@ -246,30 +317,69 @@ def describe_logo(path: str, *, model: str, name: str = '', temperature: float =
         path: Path to the logo file (SVGs are rasterized first).
         model: Ollama model name; must accept images.
         name: Optional system/organization name to give the model context.
+        categories: [(slug, examples)] of mascot categories
+            (default: load_mascot_categories()).
 
     Returns:
-        {'description': str, 'mascot': str} where mascot is the main pictured
-        object as a lower-case noun (e.g. 'elephant', 'feather', 'leaf'), or ''
-        when the logo is only text or generic shapes.
+        {'description': str, 'mascot': str, 'mascot_category': str} where
+        mascot is the main pictured object as a lower-case noun (e.g.
+        'elephant', 'feather', 'database'), or '' when the logo is only text,
+        and mascot_category is a category slug (or '').
     """
-    prompt = LOGO_DESCRIPTION_PROMPT.format(name=f" called '{name}'" if name else '')
+    if categories is None:
+        categories = load_mascot_categories()
+    slugs = [slug for slug, _ in categories]
+    prompt = LOGO_DESCRIPTION_PROMPT.format(
+        name=f" called '{name}'" if name else '',
+        category_instructions=_category_instructions(categories) if categories else '',
+    )
     resp = chat(
         model,
         messages=[{'role': 'user', 'content': prompt, 'images': [_image_png_bytes(path)]}],
-        format=LOGO_DESCRIPTION_SCHEMA,
+        format=logo_description_schema(slugs),
         options={'temperature': temperature},
     )
-    content = resp.message.content or ''
-    # Remove <think> blocks that some models (e.g. qwen) emit
-    content = re.sub(r'<think>.*?</think>', '', content, flags=re.DOTALL).strip()
-    try:
-        data = json.loads(content)
-    except json.JSONDecodeError:
-        raise ValueError(f"Unexpected logo description response from {model!r}: {content!r}")
+    data = _parse_json_response(resp, model)
 
     description = str(data.get('description') or '').strip()
-    mascot = ' '.join(str(data.get('mascot') or '').lower().split()).strip('.')
-    if mascot in ('none', 'no', 'n/a', 'null', 'false', 'text', 'wordmark'):
-        mascot = ''
-    LOG.debug("describe_logo(%s) -> mascot=%r description=%r", path, mascot, description)
-    return {'description': description, 'mascot': mascot}
+    mascot = normalize_mascot(data.get('mascot'))
+    category = normalize_mascot_category(data.get('mascot_category'), mascot, slugs)
+    LOG.debug("describe_logo(%s) -> mascot=%r category=%r description=%r",
+              path, mascot, category, description)
+    return {'description': description, 'mascot': mascot, 'mascot_category': category}
+
+
+def categorize_mascot(mascot: str, description: str = '', *, model: str, categories=None,
+                      temperature: float = 0.0) -> str:
+    """
+    Classify an already-extracted mascot into one of the mascot categories
+    (default: load_mascot_categories()) using a text-only Ollama call (no
+    image), for backfilling existing logos. The logo description is included
+    so ambiguous names (e.g. 'crane', 'kiwi', 'cloud') are resolved from context.
+    """
+    mascot = normalize_mascot(mascot)
+    if categories is None:
+        categories = load_mascot_categories()
+    if not mascot or not categories:
+        return ''
+    slugs = [slug for slug, _ in categories]
+    prompt = (
+        f"A database system's logo has this mascot (the main object pictured): \"{mascot}\".\n"
+        + (f"The logo is described as: {description.strip()}\n" if description and description.strip() else '')
+        + _category_instructions(categories, judging_from='the description')
+        + "Respond only with JSON matching the requested schema."
+    )
+    resp = chat(
+        model,
+        messages=[{'role': 'user', 'content': prompt}],
+        format={
+            'type': 'object',
+            'properties': {'mascot_category': {'type': 'string', 'enum': slugs}},
+            'required': ['mascot_category'],
+        },
+        options={'temperature': temperature},
+    )
+    data = _parse_json_response(resp, model)
+    category = normalize_mascot_category(data.get('mascot_category'), mascot, slugs)
+    LOG.debug("categorize_mascot(%r) -> %r", mascot, category)
+    return category

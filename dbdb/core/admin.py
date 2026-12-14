@@ -372,12 +372,14 @@ class LogoAdmin(admin.ModelAdmin):
         css = {'all': ('core/css/admin.css',)}
 
     list_display = ('id', 'preview', 'image', 'short_hash', 'filesize', 'width', 'height',
-                    'color1', 'color2', 'color3', 'mascot', 'num_versions', 'num_orgs', 'modified')
-    list_filter = ('mascot', 'created', 'modified')
+                    'color1', 'color2', 'color3', 'mascot', 'mascot_category', 'num_versions', 'num_orgs',
+                    'modified')
+    list_filter = ('mascot_category', 'created', 'modified')
+    list_select_related = ('mascot_category',)
     search_fields = ('image', 'hash', 'description', 'mascot')
     readonly_fields = ('preview', 'hash', 'filesize', 'width', 'height', 'created', 'modified')
     fields = ('preview', 'image', 'hash', 'filesize', 'width', 'height',
-              'color1', 'color2', 'color3', 'mascot', 'description', 'created', 'modified')
+              'color1', 'color2', 'color3', 'mascot', 'mascot_category', 'description', 'created', 'modified')
 
     def get_queryset(self, request):
         return super().get_queryset(request).annotate(

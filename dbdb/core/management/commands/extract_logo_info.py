@@ -9,8 +9,14 @@ a numeric keyword matches System.id, anything else matches a substring of the
 system name), the command:
   1. Recomputes the content hash, file size, dimensions, and three colors
   2. Asks a local vision-capable Ollama model (OLLAMA_LOGO_MODEL) for a
-     description of the logo and its mascot (the main object pictured, such as
-     an elephant or a feather)
+     description of the logo, its mascot (the main object pictured, such as
+     an elephant or a feather), and the mascot's category: one of the options
+     of the 'logo-mascot' Attribute (e.g. 'bird'), configurable in the admin
+
+With --categorize-only, no image is processed: each logo that already has a
+mascot but no category (or every one, with --force) gets its category from a
+text-only Ollama call (OLLAMA_MODEL) using the stored mascot and description.
+This is the fast way to backfill mascot_category after the first run.
 
 Logos that already have a description are not described again unless --force.
 """
@@ -22,7 +28,7 @@ from django.core.management.base import CommandError
 from django.db.models import Q
 
 from dbdb.core.management.base import DbdbBaseCommand
-from dbdb.core.models import Logo, System
+from dbdb.core.models import AttributeOption, Logo, System
 from dbdb.core.utils import logos
 
 LOG = logging.getLogger(__name__)
@@ -41,20 +47,44 @@ class Command(DbdbBaseCommand):
                             help='Only refresh hash/size/dimensions/colors; do not call Ollama')
         parser.add_argument('--force', action='store_true',
                             help='Describe logos again even if they already have a description')
+        parser.add_argument('--categorize-only', action='store_true',
+                            help='Only fill mascot_category from the stored mascot and description '
+                                 '(text-only model call; no image processing)')
         parser.add_argument('--model', default=None,
-                            help=f'Ollama vision model (default: OLLAMA_LOGO_MODEL={settings.OLLAMA_LOGO_MODEL})')
+                            help=f'Ollama model (default: OLLAMA_LOGO_MODEL={settings.OLLAMA_LOGO_MODEL}, '
+                                 f'or OLLAMA_MODEL={settings.OLLAMA_MODEL} with --categorize-only)')
 
     def handle(self, *args, **options):
-        model = options['model'] or settings.OLLAMA_LOGO_MODEL
+        if options['categorize_only'] and options['skip_describe']:
+            raise CommandError("--categorize-only and --skip-describe cannot be used together")
+        if options['categorize_only']:
+            model = options['model'] or settings.OLLAMA_MODEL
+            process = self._categorize
+        else:
+            model = options['model'] or settings.OLLAMA_LOGO_MODEL
+            process = self._process
+
+        self.category_options = {
+            opt.slug: opt
+            for opt in AttributeOption.objects.filter(attribute__slug=logos.MASCOT_ATTRIBUTE_SLUG)
+        }
+        self.categories = logos.load_mascot_categories()
+        if not self.categories and not options['skip_describe']:
+            LOG.warning("No mascot categories configured (options of the '%s' attribute); "
+                        "mascot_category will not be set", logos.MASCOT_ATTRIBUTE_SLUG)
 
         qs = Logo.objects.all()
         if options['systems']:
             qs = qs.filter(systemversion_set__system__in=self._match_systems(options['systems']))
+        if options['categorize_only']:
+            qs = qs.exclude(mascot='')
+            if not options['force']:
+                qs = qs.filter(mascot_category__isnull=True)
         qs = qs.distinct().order_by('id')
 
         for logo in qs:
             try:
-                self._process(logo, model, options)
+                process(logo, model, options)
             except Exception:
                 LOG.error("FAIL: Logo #%s -> %s", logo.pk, logo.image.name, exc_info=True)
                 if not options['skip_errors']:
@@ -74,15 +104,31 @@ class Command(DbdbBaseCommand):
             return
 
         if not options['skip_describe'] and (options['force'] or not logo.description):
-            result = logos.describe_logo(logo.image.path, model=model, name=self._display_name(logo))
+            result = logos.describe_logo(logo.image.path, model=model, name=self._display_name(logo),
+                                         categories=self.categories)
             logo.description = result['description']
             logo.mascot = result['mascot']
+            logo.mascot_category = self.category_options.get(result['mascot_category'])
 
         logo.save()
         self.stdout.write(
             f"{logo.image.name} -> {', '.join(logo.colors) or '-'} [{logo.width}x{logo.height}] "
-            f"mascot={logo.mascot or '-'}"
+            f"mascot={logo.mascot or '-'} category={self._category_slug(logo)}"
         )
+
+    def _categorize(self, logo: Logo, model: str, options: dict) -> None:
+        # Apply aliases (e.g. 'cylinder' -> 'database') to mascots stored before they existed
+        logo.mascot = logos.normalize_mascot(logo.mascot)
+        slug = logos.categorize_mascot(logo.mascot, logo.description, model=model,
+                                       categories=self.categories)
+        logo.mascot_category = self.category_options.get(slug)
+        logo.save(update_fields=['mascot', 'mascot_category', 'modified'])
+        self.stdout.write(f"{logo.image.name} -> mascot={logo.mascot or '-'} "
+                          f"category={self._category_slug(logo)}")
+
+    @staticmethod
+    def _category_slug(logo: Logo) -> str:
+        return logo.mascot_category.slug if logo.mascot_category else '-'
 
     @staticmethod
     def _match_systems(keywords: list[str]):

@@ -2,6 +2,7 @@
 import os
 import shutil
 import tempfile
+import urllib.parse
 from io import BytesIO, StringIO
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -13,10 +14,18 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from PIL import Image
 
-from dbdb.core.models import Logo, Organization, System, SystemVersion
+from dbdb.core.models import Attribute, AttributeOption, Logo, Organization, System, SystemVersion
 from dbdb.core.utils import logos
+from dbdb.core.views import ogimage
 
 RED, GREEN, BLUE = (220, 20, 30), (20, 180, 40), (30, 60, 220)
+
+
+def _category(slug):
+    """A logo mascot category (seeded by migration 0102 / the core_attributes fixture)."""
+    if not slug:
+        return None
+    return AttributeOption.objects.get(attribute__slug=logos.MASCOT_ATTRIBUTE_SLUG, slug=slug)
 
 
 def _png_bytes(blocks, size=(60, 60)):
@@ -85,11 +94,12 @@ class DescribeLogoTestCase(_MediaRootMixin, TestCase):
 
     def test_parses_mascot(self):
         result, chat = self._describe('{"description": "A blue elephant head.", "mascot": " Elephant "}')
-        self.assertEqual(result, {'description': 'A blue elephant head.', 'mascot': 'elephant'})
+        self.assertEqual(result, {'description': 'A blue elephant head.', 'mascot': 'elephant',
+                                  'mascot_category': ''})
         message = chat.call_args.kwargs['messages'][0]
         self.assertIn('GhostfaceDB', message['content'])
         self.assertEqual(len(message['images']), 1)
-        self.assertEqual(chat.call_args.kwargs['format'], logos.LOGO_DESCRIPTION_SCHEMA)
+        self.assertEqual(chat.call_args.kwargs['format']['required'], ['description', 'mascot', 'mascot_category'])
 
     def test_non_animal_mascot(self):
         result, chat = self._describe('{"description": "A blue feather.", "mascot": "Feather."}')
@@ -98,11 +108,67 @@ class DescribeLogoTestCase(_MediaRootMixin, TestCase):
 
     def test_no_mascot(self):
         result, _ = self._describe('<think>hmm</think>{"description": "Blue wordmark.", "mascot": "none"}')
-        self.assertEqual(result, {'description': 'Blue wordmark.', 'mascot': ''})
+        self.assertEqual(result, {'description': 'Blue wordmark.', 'mascot': '', 'mascot_category': ''})
 
     def test_invalid_json_raises(self):
         with self.assertRaises(ValueError):
             self._describe('not json')
+
+    def test_parses_category(self):
+        result, chat = self._describe(
+            '{"description": "A goshawk.", "mascot": "goshawk", "mascot_category": "Bird"}')
+        self.assertEqual((result['mascot'], result['mascot_category']), ('goshawk', 'bird'))
+        enum = chat.call_args.kwargs['format']['properties']['mascot_category']['enum']
+        self.assertEqual(len(enum), 21)  # 20 seeded categories plus '' for no mascot
+        self.assertIn('other-animal', enum)
+        # The option descriptions are the examples given to the model
+        self.assertIn('- bird: Any kind of bird', chat.call_args.kwargs['messages'][0]['content'])
+
+    def test_categories_come_from_database(self):
+        mascot = Attribute.objects.get(slug=logos.MASCOT_ATTRIBUTE_SLUG)
+        AttributeOption.objects.create(attribute=mascot, slug='cartoon', name='Cartoon',
+                                       description='A cartoon character.')
+        _category('bird').delete()
+        result, chat = self._describe('{"description": "x", "mascot": "goshawk", "mascot_category": "bird"}')
+        enum = chat.call_args.kwargs['format']['properties']['mascot_category']['enum']
+        self.assertIn('cartoon', enum)
+        self.assertNotIn('bird', enum)
+        self.assertIn('- cartoon: A cartoon character.', chat.call_args.kwargs['messages'][0]['content'])
+        self.assertEqual(result['mascot_category'], '')  # 'bird' is no longer a category
+
+    def test_cylinder_becomes_database(self):
+        result, chat = self._describe(
+            '{"description": "A cylinder.", "mascot": "Cylinder", "mascot_category": "shape"}')
+        self.assertEqual(result['mascot'], 'database')
+        self.assertIn('set \'mascot\' to "database"', chat.call_args.kwargs['messages'][0]['content'])
+
+    def test_unknown_or_orphan_category_is_blank(self):
+        result, _ = self._describe('{"description": "x", "mascot": "goshawk", "mascot_category": "raptors"}')
+        self.assertEqual(result['mascot_category'], '')
+        result, _ = self._describe('{"description": "x", "mascot": "", "mascot_category": "bird"}')
+        self.assertEqual(result['mascot_category'], '')
+
+
+class CategorizeMascotTestCase(TestCase):
+    """Text-only backfill of mascot_category from a stored mascot and description."""
+
+    def _categorize(self, content, mascot='crane', description='A crane bird in flight.'):
+        resp = SimpleNamespace(message=SimpleNamespace(content=content))
+        with patch('dbdb.core.utils.logos.chat', return_value=resp) as chat:
+            return logos.categorize_mascot(mascot, description, model='qwen'), chat
+
+    def test_uses_mascot_and_description_without_image(self):
+        category, chat = self._categorize('{"mascot_category": "bird"}')
+        self.assertEqual(category, 'bird')
+        message = chat.call_args.kwargs['messages'][0]
+        self.assertNotIn('images', message)
+        self.assertIn('"crane"', message['content'])
+        self.assertIn('A crane bird in flight.', message['content'])
+
+    def test_no_mascot_skips_model(self):
+        category, chat = self._categorize('{"mascot_category": "bird"}', mascot='none')
+        self.assertEqual(category, '')
+        chat.assert_not_called()
 
 
 class LogoModelTestCase(_MediaRootMixin, TestCase):
@@ -176,7 +242,7 @@ class ExtractLogoInfoCommandTestCase(_MediaRootMixin, TestCase):
                                      creator=get_user_model().objects.get(username='admin'))
 
     def _run(self, *args, description=None):
-        description = description or {'description': 'A red bird.', 'mascot': 'bird'}
+        description = description or {'description': 'A red bird.', 'mascot': 'bird', 'mascot_category': 'bird'}
         with patch('dbdb.core.management.commands.extract_logo_info.logos.describe_logo',
                    return_value=description) as describe:
             call_command('extract_logo_info', *args, stdout=StringIO())
@@ -189,6 +255,28 @@ class ExtractLogoInfoCommandTestCase(_MediaRootMixin, TestCase):
         self.assertEqual(describe.call_args.kwargs['name'], 'CappadonnaDB')
         self.assertEqual(self.logo.colors, [logos.color_to_hex(RED), logos.color_to_hex(BLUE)])
         self.assertEqual((self.logo.description, self.logo.mascot), ('A red bird.', 'bird'))
+        self.assertEqual(self.logo.mascot_category, _category('bird'))
+
+    def _categorize(self, *args):
+        with patch('dbdb.core.management.commands.extract_logo_info.logos.categorize_mascot',
+                   return_value='database') as categorize, \
+             patch('dbdb.core.management.commands.extract_logo_info.logos.describe_logo') as describe:
+            call_command('extract_logo_info', '--categorize-only', *args, stdout=StringIO())
+        describe.assert_not_called()
+        self.logo.refresh_from_db()
+        return categorize
+
+    def test_categorize_only_backfills_and_renames_cylinder(self):
+        Logo.objects.filter(pk=self.logo.pk).update(description='A blue cylinder.', mascot='cylinder')
+        categorize = self._categorize()
+        self.assertEqual(categorize.call_args.args, ('database', 'A blue cylinder.'))
+        self.assertEqual((self.logo.mascot, self.logo.mascot_category), ('database', _category('database')))
+
+    def test_categorize_only_skips_categorized_and_mascotless_without_force(self):
+        Logo.objects.filter(pk=self.logo.pk).update(mascot='seal', mascot_category=_category('mammal'))
+        self._logo(_png_bytes([(GREEN, 30)]), 'wordmark.png')  # no mascot: never categorized
+        self._categorize().assert_not_called()
+        self.assertEqual(self._categorize('--force').call_count, 1)
 
     def test_skip_describe(self):
         describe = self._run('--skip-describe')
@@ -314,3 +402,73 @@ class SystemEditLogoUploadTestCase(_MediaRootMixin, TestCase):
         # Clearing removes it from the new revision, while older revisions keep it
         self.assertIsNone(self._post(**{'logo-clear': 'on'}).logo_id)
         self.assertTrue(Logo.objects.filter(pk=logo.pk).exists())
+
+
+class BrowseMascotFilterTestCase(_MediaRootMixin, TestCase):
+    """BrowseView filters by Logo.mascot_category, with '!' negation and '*' existence."""
+
+    fixtures = ['adminuser.json', 'core_features.json', 'core_attributes.json', 'core_system.json']
+
+    def setUp(self):
+        super().setUp()
+        admin = get_user_model().objects.get(username='admin')
+        self.slugs = {}
+        for name, color, mascot, category in (('RZA DB', RED, 'goshawk', 'bird'),
+                                              ('GZA DB', GREEN, 'hummingbird', 'bird'),
+                                              ('U-God DB', BLUE, 'database', 'database'),
+                                              ('Inspectah Deck DB', (200, 200, 0), '', '')):
+            logo, _ = self._logo(_png_bytes([(color, 30)]), f'{name}.png')
+            Logo.objects.filter(pk=logo.pk).update(mascot=mascot, mascot_category=_category(category))
+            system = System.objects.create(name=name, slug=name.lower().replace(' ', '-'))
+            SystemVersion.objects.create(system=system, logo=logo, is_current=True, approved=True, creator=admin)
+            self.slugs[name] = system.slug
+
+    def _browse(self, query):
+        response = self.client.get(reverse('browse') + '?' + query)
+        self.assertEqual(response.status_code, 200)
+        return {r['slug'] for r in response.context['results']}, response.context['title']
+
+    def test_category_matches_every_kind(self):
+        slugs, title = self._browse('mascot=bird')
+        self.assertEqual(slugs, {self.slugs['RZA DB'], self.slugs['GZA DB']})
+        self.assertIn('Bird Logo Mascot', title)
+
+    def test_negation(self):
+        slugs, title = self._browse('mascot=!bird')
+        self.assertTrue({self.slugs['U-God DB'], self.slugs['Inspectah Deck DB'], 'sqlite'} <= slugs)
+        self.assertFalse({self.slugs['RZA DB'], self.slugs['GZA DB']} & slugs)
+        self.assertIn('without a Bird Logo Mascot', title)
+
+    def test_multiple_categories_and_existence(self):
+        slugs, _ = self._browse('mascot=bird&mascot=database&search_op=or')
+        self.assertEqual(slugs, {self.slugs['RZA DB'], self.slugs['GZA DB'], self.slugs['U-God DB']})
+        slugs, _ = self._browse('mascot=*')
+        self.assertEqual(slugs, {self.slugs['RZA DB'], self.slugs['GZA DB'], self.slugs['U-God DB']})
+
+    def test_filter_panel_lists_categories(self):
+        response = self.client.get(reverse('browse'))
+        self.assertContains(response, 'Logo Mascot')
+        self.assertContains(response, 'Other Animal')
+        # The fixture's options line up with the ones the migration seeded (no duplicates)
+        self.assertEqual(len(response.context['filtergroups'][
+            [g.id for g in response.context['filtergroups']].index('mascot')].choices), 20)
+
+    def test_og_image_has_category_icon(self):
+        response = self.client.get(reverse('browse') + '?mascot=bird')
+        og_url = response.context['meta'].image
+        self.assertIn('mascot=bird', og_url)
+        self.assertIn('Bird', urllib.parse.parse_qs(urllib.parse.urlsplit(og_url).query)['title'][0])
+        # No icon for a negated or multi-category browse
+        for query in ('mascot=!bird', 'mascot=bird&mascot=fish'):
+            response = self.client.get(reverse('browse') + '?' + query)
+            self.assertNotIn('mascot=', response.context['meta'].image)
+
+    def test_og_image_renders_icon(self):
+        path = reverse('og_image_search')
+        plain = self.client.get(path, {'title': 'Birds', 'n': 2})
+        with patch('dbdb.core.views.ogimage._render_fa_icon', wraps=ogimage._render_fa_icon) as render:
+            iconic = self.client.get(path, {'title': 'Birds', 'n': 2, 'mascot': 'bird'})
+        self.assertEqual((plain.status_code, iconic.status_code), (200, 200))
+        self.assertEqual(iconic['Content-Type'], 'image/png')
+        render.assert_called_once()
+        self.assertEqual(render.call_args.args[0], 'fa-solid fa-crow')

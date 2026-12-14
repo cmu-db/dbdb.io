@@ -71,6 +71,14 @@ class Logo(models.Model):
     mascot = models.CharField(max_length=50, blank=True, db_index=True,
                               help_text="Main object pictured in the logo (e.g. 'elephant', 'feather'), "
                                         "blank if the logo is only text or generic shapes")
+    mascot_category = models.ForeignKey(
+        'AttributeOption', models.SET_NULL,
+        null=True, blank=True,
+        limit_choices_to={'attribute__slug': logo_utils.MASCOT_ATTRIBUTE_SLUG},
+        related_name='logo_mascots',
+        verbose_name='Mascot Category',
+        help_text="Broad category of the mascot (e.g. 'Bird' for 'goshawk' or 'hummingbird'), "
+                  "blank if no mascot")
     created = models.DateTimeField(auto_now_add=True)
     modified = models.DateTimeField(auto_now=True)
 
