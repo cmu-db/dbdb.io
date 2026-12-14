@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from PIL import Image
@@ -199,9 +199,24 @@ class ExtractLogoInfoCommandTestCase(_MediaRootMixin, TestCase):
         self._run('--force')
         self.assertEqual((self.logo.description, self.logo.mascot), ('A red bird.', 'bird'))
 
-    def test_unmatched_system_does_nothing(self):
-        describe = self._run('nonexistent')
-        describe.assert_not_called()
+    def test_multiple_systems(self):
+        other, _ = self._logo(_png_bytes([(GREEN, 30)]), 'streetlife.png')
+        system = System.objects.create(name='StreetlifeDB', slug='streetlifedb')
+        SystemVersion.objects.create(system=system, logo=other, is_current=True, approved=True,
+                                     creator=get_user_model().objects.get(username='admin'))
+        unrelated, _ = self._logo(_png_bytes([(BLUE, 30)]), 'unrelated.png')
+
+        describe = self._run('cappadonna', str(system.id))
+        self.assertEqual(describe.call_count, 2)
+        self.assertEqual({c.kwargs['name'] for c in describe.call_args_list}, {'CappadonnaDB', 'StreetlifeDB'})
+        unrelated.refresh_from_db()
+        self.assertEqual(unrelated.description, '')
+
+    def test_unmatched_system_raises_before_processing(self):
+        with self.assertRaisesMessage(CommandError, 'No system found matching: nonexistent'):
+            self._run('cappadonna', 'nonexistent')
+        self.logo.refresh_from_db()
+        self.assertEqual(self.logo.description, '')
 
 
 class SystemLogosViewTestCase(_MediaRootMixin, TestCase):
