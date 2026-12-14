@@ -128,6 +128,41 @@ class SvgEntityTestCase(_MediaRootMixin, TestCase):
         self.assertIn(b'&b;', logos.read_svg(nested))
 
 
+class SvgCleanupTestCase(_MediaRootMixin, TestCase):
+    """read_svg()/svg_to_png() clean up broken markup and never render in unsafe mode."""
+
+    def _write(self, content, name='method_man.svg'):
+        path = os.path.join(self.media, name)
+        with open(path, 'w') as fh:
+            fh.write(content)
+        return path
+
+    def test_null_attributes_and_empty_use_are_removed(self):
+        path = self._write(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><defs><circle id="b" r="5"/></defs>'
+            '<use transform="translate(5,5)" fill="#fff"/>'
+            '<rect width="40" height="20" fill="#1e3cdc" stroke-opacity="null"/></svg>')
+        svg = logos.read_svg(path)
+        self.assertNotIn(b'"null"', svg)
+        self.assertNotIn(b'<use', svg)
+        # Without the cleanup, cairosvg recurses forever on the href-less <use/>
+        self.assertEqual(logos.color_to_hex(logos.extract_colors(path)[0]), '#1e3cdc')
+
+    def test_internal_references_are_kept(self):
+        # A gradient that inherits its stops via href="#A" must still render in safe mode
+        path = self._write(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><defs>'
+            '<linearGradient id="A"><stop offset="0" stop-color="#dc141e"/><stop offset="1" stop-color="#dc141e"/>'
+            '</linearGradient><linearGradient href="#A" id="B"/></defs>'
+            '<rect width="40" height="20" fill="url(#B)"/></svg>')
+        self.assertEqual(logos.color_to_hex(logos.extract_colors(path)[0]), '#dc141e')
+
+    def test_unsafe_mode_is_refused(self):
+        path = self._write('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>')
+        with self.assertRaises(ValueError):
+            logos.svg_to_png(path, unsafe=True)
+
+
 class DescribeLogoTestCase(_MediaRootMixin, TestCase):
 
     def _describe(self, content):

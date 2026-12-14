@@ -2,6 +2,7 @@ import os
 import stat
 import tempfile
 from io import BytesIO
+from xml.etree.ElementTree import ParseError
 from unittest.mock import MagicMock, patch
 
 from django.core.management import call_command
@@ -78,6 +79,32 @@ class TwitterCardCreationTestCase(TestCase):
         expected = os.path.join(self._tmp.name, 'org', 'odb.png')
         self.assertEqual(card, expected)
         self.assertTrue(os.path.exists(card))
+
+    def _svg_org_card(self, svg):
+        logo_path = os.path.join(self._tmp.name, 'rza_logo.svg')
+        with open(logo_path, 'w') as f:
+            f.write(svg)
+        org = Organization(name='RZA Labs', slug='rza-labs')
+        org.logo = Logo(image=_FakeLogo(logo_path))
+        with self.settings(OG_CARD_ROOT=self._tmp.name):
+            return create_twitter_card(org)
+
+    def test_org_card_from_illustrator_svg(self):
+        # Adobe Illustrator exports declare namespace entities, which cairosvg's safe mode rejects
+        card = self._svg_org_card(
+            '<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY ns_ai "http://ns.adobe.com/AdobeIllustrator/10.0/">]>'
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:i="&ns_ai;" width="120" height="40">'
+            '<rect width="120" height="40" fill="#dc141e"/></svg>')
+        self.assertTrue(os.path.exists(card))
+
+    def test_org_card_never_reads_local_files(self):
+        # Logos are user uploads: an external entity must make rendering fail, not embed
+        # the file (it was embedded when cards were rendered with cairosvg's unsafe=True)
+        with self.assertRaises(ParseError):
+            self._svg_org_card(
+                '<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY secret SYSTEM "file:///etc/hostname">]>'
+                '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><text>&secret;</text></svg>')
+        self.assertFalse(os.path.exists(os.path.join(self._tmp.name, 'org', 'rza-labs.png')))
 
     def test_card_has_group_write_permission(self):
         sv = self._sqlite_sv()

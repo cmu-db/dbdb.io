@@ -41,22 +41,39 @@ _SVG_DOCTYPE_RE = re.compile(rb'<!DOCTYPE[^\[>]*(?:\[(.*?)\])?\s*>', re.DOTALL |
 # An internal general entity with a literal value: <!ENTITY name "value">
 _SVG_ENTITY_RE = re.compile(rb'<!ENTITY\s+([A-Za-z_][\w.-]*)\s+(["\'])([^"\'<&%]*)\2\s*>')
 _SVG_ENTITY_REF_RE = re.compile(rb'&([A-Za-z_][\w.-]*);')
+# Attributes whose value is a literal "null" (e.g. stroke-opacity="null"), which cairosvg cannot parse
+_SVG_NULL_ATTR_RE = re.compile(rb' [\w:-]+="null"')
+# A self-closing <use/> without an href: it references nothing (browsers draw nothing), but
+# cairosvg treats it as a reference to the whole document and recurses until it crashes
+_SVG_EMPTY_USE_RE = re.compile(rb'<use\b(?![^>]*\bhref\s*=)[^>]*/>')
 
 
 def read_svg(path: str) -> bytes:
     """
-    Read an SVG file, expanding the simple entities declared in its DOCTYPE.
+    Read an SVG logo file and clean it up so cairosvg can render it safely.
 
-    Adobe Illustrator exports declare namespace URLs as entities
-    (<!ENTITY ns_ai "http://ns.adobe.com/...">) and use them in attributes.
-    cairosvg rejects any entity declaration unless it runs with unsafe=True,
-    which would also let an uploaded SVG read local files. Instead, plain
-    text entities are substituted once (not recursively) and the DOCTYPE is
-    removed. External, parameter, and nested entities are not expanded; a
-    file using them still fails to parse.
+    SECURITY: logo SVGs are uploaded by users, so they must never be rendered
+    with cairosvg's unsafe=True. Unsafe mode expands XML entities and fetches
+    external resources, so a crafted SVG could embed local files from the
+    server (e.g. <!ENTITY x SYSTEM "file:///etc/passwd"> or
+    <image href="file:///...">) in a generated image, or make the server
+    request arbitrary URLs. Always render logo SVGs through svg_to_png(),
+    which uses this function and keeps cairosvg in its default safe mode.
+
+    Safe mode rejects any DOCTYPE entity declaration, but Adobe Illustrator
+    exports declare their namespace URLs as entities
+    (<!ENTITY ns_ai "http://ns.adobe.com/...">). So that these logos still
+    render, entities with plain-text values are substituted once (not
+    recursively) and the DOCTYPE is removed. External, parameter, and nested
+    entities are not expanded; a file using them still fails to parse.
+
+    Two kinds of broken markup that cairosvg cannot handle are also removed:
+    attributes with a literal "null" value (e.g. stroke-opacity="null") and
+    <use/> elements without an href.
     """
     with open(path, 'rb') as fh:
-        data = fh.read()
+        data = _SVG_NULL_ATTR_RE.sub(b'', fh.read())
+    data = _SVG_EMPTY_USE_RE.sub(b'', data)
     doctype = _SVG_DOCTYPE_RE.search(data)
     if not doctype:
         return data
@@ -70,6 +87,24 @@ def read_svg(path: str) -> bytes:
     return data
 
 
+def svg_to_png(path: str, **kwargs) -> bytes:
+    """
+    Rasterize an SVG logo to PNG bytes in cairosvg's safe mode (see read_svg()).
+
+    kwargs are passed to cairosvg.svg2png (e.g. output_width, output_height).
+    The file path is deliberately not passed as the base URL: in safe mode,
+    cairosvg would then treat internal references such as a gradient's
+    href="#A" as fetching the file itself and drop them.
+    """
+    try:
+        import cairosvg
+    except ImportError:
+        raise ImportError("cairosvg is required for SVG support. Install with: uv add cairosvg")
+    if kwargs.get('unsafe'):
+        raise ValueError("Logo SVGs are user uploads and must not be rendered with unsafe=True")
+    return cairosvg.svg2png(bytestring=read_svg(path), **kwargs)
+
+
 def load_image(path: str) -> Image.Image:
     """Open a logo (JPG, PNG, GIF, SVG, ...) as an RGB image.
 
@@ -77,14 +112,9 @@ def load_image(path: str) -> Image.Image:
     """
     if path.lower().endswith('.svg'):
         try:
-            import cairosvg
-        except ImportError:
-            raise ImportError("cairosvg is required for SVG support. Install with: uv add cairosvg")
-        svg = read_svg(path)
-        try:
-            png_data = cairosvg.svg2png(bytestring=svg, url=path)
+            png_data = svg_to_png(path)
         except ValueError:
-            png_data = cairosvg.svg2png(bytestring=svg, url=path, output_width=200, output_height=200)
+            png_data = svg_to_png(path, output_width=200, output_height=200)
         img = Image.open(io.BytesIO(png_data))
     else:
         img = Image.open(path)

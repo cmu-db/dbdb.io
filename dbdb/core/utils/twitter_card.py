@@ -1,11 +1,12 @@
 # stdlib imports
 import os
-import re
 from io import BytesIO
 
 from cairosvg import svg2png
 from django.conf import settings
 from PIL import Image, ImageDraw, ImageFont
+
+from dbdb.core.utils.logos import svg_to_png
 
 
 def create_twitter_card(obj):
@@ -56,11 +57,9 @@ def create_twitter_card(obj):
     elif obj.logo.image.path.lower().endswith("svg"):
         panel_w = new_im.width - settings.OG_CARD_BASE_OFFSET_X - 2 * settings.OG_CARD_MARGIN
         panel_h = new_im.height - 2 * settings.OG_CARD_MARGIN
-        with open(obj.logo.image.path) as fd:
-            svg_content = fd.read()
-        # cairosvg chokes on attribute values of literal "null" (e.g. stroke-opacity="null")
-        svg_content = re.sub(r' [\w:-]+="null"', '', svg_content)
-        png_bytes = svg2png(bytestring=svg_content.encode(), output_width=panel_w, output_height=panel_h, unsafe=True)
+        # Logos are user uploads: render them only through svg_to_png(), never with
+        # cairosvg's unsafe=True (see read_svg() in dbdb/core/utils/logos.py)
+        png_bytes = svg_to_png(obj.logo.image.path, output_width=panel_w, output_height=panel_h)
         logo = Image.open(BytesIO(png_bytes)).convert("RGBA")
 
     # PNG logo
