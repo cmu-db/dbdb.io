@@ -81,6 +81,53 @@ class LogoUtilsTestCase(_MediaRootMixin, TestCase):
         self.assertNotEqual(logos.file_hash(BytesIO(data)), logos.file_hash(BytesIO(_png_bytes([(BLUE, 10)]))))
 
 
+_ILLUSTRATOR_SVG = """<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [
+	<!ENTITY ns_extend "http://ns.adobe.com/Extensibility/1.0/">
+	<!ENTITY ns_ai "http://ns.adobe.com/AdobeIllustrator/10.0/">
+]>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:x="&ns_extend;" xmlns:i="&ns_ai;" width="120px" height="40px">
+<rect width="120" height="40" fill="#dc141e"/>
+</svg>
+"""
+
+
+class SvgEntityTestCase(_MediaRootMixin, TestCase):
+    """SVGs with DOCTYPE entities (e.g. Adobe Illustrator exports) render without unsafe mode."""
+
+    def _write(self, content, name='ghostface.svg'):
+        path = os.path.join(self.media, name)
+        with open(path, 'w') as fh:
+            fh.write(content)
+        return path
+
+    def test_illustrator_svg_renders(self):
+        path = self._write(_ILLUSTRATOR_SVG)
+        self.assertEqual(logos.extract_dimensions(path), (120, 40))
+        self.assertEqual(logos.color_to_hex(logos.extract_colors(path)[0]), '#dc141e')
+        svg = logos.read_svg(path)
+        self.assertNotIn(b'<!DOCTYPE', svg)
+        self.assertIn(b'xmlns:i="http://ns.adobe.com/AdobeIllustrator/10.0/"', svg)
+
+    def test_svg_without_doctype_is_unchanged(self):
+        content = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>'
+        self.assertEqual(logos.read_svg(self._write(content)), content.encode())
+
+    def test_external_and_nested_entities_are_not_expanded(self):
+        external = self._write(
+            '<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY secret SYSTEM "file:///etc/passwd">]>'
+            '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><text>&secret;</text></svg>',
+            'external.svg')
+        self.assertIn(b'&secret;', logos.read_svg(external))
+        with self.assertRaises(Exception):
+            logos.load_image(external)
+        nested = self._write(
+            '<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY a "ha"><!ENTITY b "&a;&a;">]>'
+            '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><text>&b;</text></svg>',
+            'nested.svg')
+        self.assertIn(b'&b;', logos.read_svg(nested))
+
+
 class DescribeLogoTestCase(_MediaRootMixin, TestCase):
 
     def _describe(self, content):

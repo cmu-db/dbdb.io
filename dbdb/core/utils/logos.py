@@ -36,6 +36,40 @@ def file_hash(fileobj) -> str:
     return digest.hexdigest()
 
 
+# A DOCTYPE, with an optional internal subset ([...]) of declarations
+_SVG_DOCTYPE_RE = re.compile(rb'<!DOCTYPE[^\[>]*(?:\[(.*?)\])?\s*>', re.DOTALL | re.IGNORECASE)
+# An internal general entity with a literal value: <!ENTITY name "value">
+_SVG_ENTITY_RE = re.compile(rb'<!ENTITY\s+([A-Za-z_][\w.-]*)\s+(["\'])([^"\'<&%]*)\2\s*>')
+_SVG_ENTITY_REF_RE = re.compile(rb'&([A-Za-z_][\w.-]*);')
+
+
+def read_svg(path: str) -> bytes:
+    """
+    Read an SVG file, expanding the simple entities declared in its DOCTYPE.
+
+    Adobe Illustrator exports declare namespace URLs as entities
+    (<!ENTITY ns_ai "http://ns.adobe.com/...">) and use them in attributes.
+    cairosvg rejects any entity declaration unless it runs with unsafe=True,
+    which would also let an uploaded SVG read local files. Instead, plain
+    text entities are substituted once (not recursively) and the DOCTYPE is
+    removed. External, parameter, and nested entities are not expanded; a
+    file using them still fails to parse.
+    """
+    with open(path, 'rb') as fh:
+        data = fh.read()
+    doctype = _SVG_DOCTYPE_RE.search(data)
+    if not doctype:
+        return data
+    entities = {
+        name: value.replace(b'"', b'&quot;')
+        for name, _, value in _SVG_ENTITY_RE.findall(doctype.group(1) or b'')
+    }
+    data = data[:doctype.start()] + data[doctype.end():]
+    if entities:
+        data = _SVG_ENTITY_REF_RE.sub(lambda m: entities.get(m.group(1), m.group(0)), data)
+    return data
+
+
 def load_image(path: str) -> Image.Image:
     """Open a logo (JPG, PNG, GIF, SVG, ...) as an RGB image.
 
@@ -46,10 +80,11 @@ def load_image(path: str) -> Image.Image:
             import cairosvg
         except ImportError:
             raise ImportError("cairosvg is required for SVG support. Install with: uv add cairosvg")
+        svg = read_svg(path)
         try:
-            png_data = cairosvg.svg2png(url=path)
+            png_data = cairosvg.svg2png(bytestring=svg, url=path)
         except ValueError:
-            png_data = cairosvg.svg2png(url=path, output_width=200, output_height=200)
+            png_data = cairosvg.svg2png(bytestring=svg, url=path, output_width=200, output_height=200)
         img = Image.open(io.BytesIO(png_data))
     else:
         img = Image.open(path)
@@ -72,8 +107,7 @@ def extract_dimensions(path: str) -> tuple[int, int]:
 
     # --- SVG ---
     if path.lower().endswith(".svg"):
-        tree = ET.parse(path)
-        root = tree.getroot()
+        root = ET.fromstring(read_svg(path))
 
         # SVG width/height may include units (like "100px")
         def parse_dim(value):
