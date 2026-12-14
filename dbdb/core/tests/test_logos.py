@@ -453,6 +453,33 @@ class BrowseMascotFilterTestCase(_MediaRootMixin, TestCase):
         self.assertEqual(len(response.context['filtergroups'][
             [g.id for g in response.context['filtergroups']].index('mascot')].choices), 20)
 
+    def _mascot_cells(self, query):
+        response = self.client.get(reverse('browse') + '?' + query)
+        self.assertEqual(response.status_code, 200)
+        cells = {}
+        for r in response.context['results']:
+            col = [c for c in r['col_values'] if c['type'] == 'mascot']
+            self.assertEqual(len(col), 1, r['slug'])
+            cells[r['slug']] = col[0]['data']
+        return response, cells
+
+    def test_mascot_column(self):
+        response, cells = self._mascot_cells('cols=logo-mascot')
+        self.assertEqual(cells[self.slugs['RZA DB']], {
+            'name': 'goshawk', 'category': 'Bird', 'slug': 'bird',
+            'icon': 'fa-solid fa-crow', 'sort': 'Bird goshawk'})
+        # A mascot that only repeats its category is shown once, as the category
+        self.assertEqual(cells[self.slugs['U-God DB']]['name'], '')
+        self.assertIsNone(cells[self.slugs['Inspectah Deck DB']])
+        self.assertContains(response, 'title="Goshawk: browse databases with a Bird logo mascot"')
+        self.assertNotContains(response, '<div>Goshawk</div>', html=False)
+        self.assertContains(response, '?mascot=bird"')
+        self.assertContains(response, '<i class="fa-solid fa-crow"></i>Bird', html=False)
+
+    def test_mascot_filter_shows_column(self):
+        _, cells = self._mascot_cells('mascot=bird')
+        self.assertEqual(cells[self.slugs['GZA DB']]['name'], 'hummingbird')
+
     def test_og_image_has_category_icon(self):
         response = self.client.get(reverse('browse') + '?mascot=bird')
         og_url = response.context['meta'].image

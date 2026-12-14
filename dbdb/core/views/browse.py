@@ -70,6 +70,7 @@ _STATIC_COLUMNS = [
     ColumnDef('wikipedia-url',       'Wikipedia URL',      'builtin'),
     ColumnDef('twitter-handle',      'Twitter',            'builtin'),
     ColumnDef('former-names',        'Former Names',       'builtin'),
+    ColumnDef('logo-mascot',         'Logo Mascot',        'builtin'),
     ColumnDef('compatible-with',     'Compatible With',    'relationship'),
     ColumnDef('derived-from',        'Derived From',       'relationship'),
     ColumnDef('embedded',            'Embeds / Uses',      'relationship'),
@@ -115,6 +116,7 @@ _SEARCH_PARAM_TO_COL = {
     'hosted_by':   'hosted-services',
     'inspired':    'inspired-by',
     'supported':   'supported-languages',
+    'mascot':      'logo-mascot',
 }
 
 # Maps GET param → (verb_phrase, noun_label) for title generation.
@@ -218,6 +220,22 @@ _NEGATION_LOOKUPS = {
     'supported':   'supported_languages__slug',
     'mascot':      'logo__mascot_category__slug',
 }
+
+
+def _mascot_cell(row):
+    """Logo Mascot column data: the mascot's category (name, slug, icon), or None if uncategorized."""
+    mascot = row.get('col_mascot') or ''
+    category = row.get('col_mascot_cat_name') or ''
+    if not category:
+        return None
+    return {
+        # Hide the mascot when it only repeats the category (e.g. 'bird' in Bird)
+        'name': '' if mascot.casefold() == category.casefold() else mascot,
+        'category': category,
+        'slug': row.get('col_mascot_cat_slug') or '',
+        'icon': row.get('col_mascot_cat_icon') or '',
+        'sort': f'{category} {mascot}'.strip(),
+    }
 
 
 def _mascot_category_names(slugs=None):
@@ -1290,6 +1308,14 @@ class BrowseView(MetadataMixin, View):
                 value_fields.append('col_' + col_id.replace('-', '_'))
         if 'former-names' in active_col_ids:
             value_fields.append('former_names')
+        if 'logo-mascot' in active_col_ids:
+            results = results.annotate(
+                col_mascot=F('logo__mascot'),
+                col_mascot_cat_slug=F('logo__mascot_category__slug'),
+                col_mascot_cat_name=F('logo__mascot_category__name'),
+                col_mascot_cat_icon=F('logo__mascot_category__icon'),
+            )
+            value_fields += ['col_mascot', 'col_mascot_cat_slug', 'col_mascot_cat_name', 'col_mascot_cat_icon']
 
         limit_param = get_params.get('limit', '').strip()
         limit = int(limit_param) if limit_param.isdigit() and int(limit_param) > 0 else None
@@ -1393,6 +1419,8 @@ class BrowseView(MetadataMixin, View):
                 elif col.col_id == 'former-names':
                     names = r.get('former_names') or []
                     col_values.append({'type': 'former-names', 'data': ', '.join(names)})
+                elif col.col_id == 'logo-mascot':
+                    col_values.append({'type': 'mascot', 'data': _mascot_cell(r)})
             r['col_values'] = col_values
 
         has_results = len(results) > 0
