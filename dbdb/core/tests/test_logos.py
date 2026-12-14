@@ -602,3 +602,52 @@ class BrowseMascotFilterTestCase(_MediaRootMixin, TestCase):
         self.assertEqual(iconic['Content-Type'], 'image/png')
         render.assert_called_once()
         self.assertEqual(render.call_args.args[0], 'fa-solid fa-crow')
+
+
+class LogoAdminCategoryActionTestCase(_MediaRootMixin, TestCase):
+    """The Logo admin changelist can set or clear the Logo Category in bulk."""
+
+    fixtures = ['adminuser.json']
+
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(get_user_model().objects.get(username='admin'))
+        self.url = reverse('admin:core_logo_changelist')
+        self.rza, _ = self._logo(_png_bytes([(RED, 30)]), 'rza.png')
+        self.gza, _ = self._logo(_png_bytes([(GREEN, 30)]), 'gza.png')
+        self.odb, _ = self._logo(_png_bytes([(BLUE, 30)]), 'odb.png')
+
+    def _run(self, action, *logos_):
+        return self.client.post(self.url, {'action': action,
+                                           '_selected_action': [l.pk for l in logos_]})
+
+    def test_dropdown_lists_every_category(self):
+        response = self.client.get(self.url)
+        for option in AttributeOption.objects.filter(attribute__slug=logos.MASCOT_ATTRIBUTE_SLUG):
+            self.assertContains(response, f'value="set_mascot_category_{option.slug}"')
+            self.assertContains(response, f'Set Logo Category → {option.name}')
+        self.assertContains(response, 'value="clear_mascot_category"')
+
+    def test_set_category_on_selected_logos(self):
+        response = self._run('set_mascot_category_bird', self.rza, self.gza)
+        self.assertEqual(response.status_code, 302)
+        for logo in (self.rza, self.gza):
+            logo.refresh_from_db()
+            self.assertEqual(logo.mascot_category, _category('bird'))
+        self.odb.refresh_from_db()
+        self.assertIsNone(self.odb.mascot_category)
+
+    def test_new_category_gets_an_action(self):
+        attribute = Attribute.objects.get(slug=logos.MASCOT_ATTRIBUTE_SLUG)
+        AttributeOption.objects.create(attribute=attribute, slug='killer-bee', name='Killer Bee')
+        self._run('set_mascot_category_killer-bee', self.odb)
+        self.odb.refresh_from_db()
+        self.assertEqual(self.odb.mascot_category.slug, 'killer-bee')
+
+    def test_clear_category(self):
+        Logo.objects.update(mascot_category=_category('wordmark'))
+        self._run('clear_mascot_category', self.rza)
+        self.rza.refresh_from_db()
+        self.gza.refresh_from_db()
+        self.assertIsNone(self.rza.mascot_category)
+        self.assertEqual(self.gza.mascot_category, _category('wordmark'))

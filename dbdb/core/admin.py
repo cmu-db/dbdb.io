@@ -14,7 +14,8 @@ from django.utils.html import format_html
 
 # local imports
 from .models import *
-from .models import Acquisition, Logo, OrgType
+from .models import Acquisition, AttributeOption, Logo, OrgType
+from .utils import logos as logo_utils
 
 # ==============================================
 # MIXINS
@@ -411,6 +412,33 @@ class LogoAdmin(admin.ModelAdmin):
     def num_orgs(self, obj):
         return obj._num_orgs
 
+    @admin.action(description='Clear Logo Category')
+    def clear_mascot_category(self, request, queryset):
+        updated = queryset.update(mascot_category=None)
+        self.message_user(request, f"Cleared logo category on {updated} logo(s).")
+
+    actions = ['clear_mascot_category']
+
+    def get_actions(self, request):
+        # Logo categories are configurable AttributeOptions, so build one
+        # "Set category" action per option at request time
+        actions = super().get_actions(request)
+        options = AttributeOption.objects.filter(
+            attribute__slug=logo_utils.MASCOT_ATTRIBUTE_SLUG).order_by('name')
+        for option in options:
+            name = f'set_mascot_category_{option.slug}'
+            actions[name] = (_make_set_mascot_category_action(option), name,
+                             f'Set Logo Category → {option.name}')
+        return actions
+
+
+def _make_set_mascot_category_action(option):
+    def _action(modeladmin, request, queryset):
+        updated = queryset.update(mascot_category=option)
+        modeladmin.message_user(request, f"Set logo category '{option.name}' on {updated} logo(s).")
+    _action.__name__ = f'set_mascot_category_{option.slug}'
+    return _action
+
 
 class OrganizationAdminForm(LogoUploadFormMixin, forms.ModelForm):
     former_names = SimpleArrayField(
@@ -464,6 +492,7 @@ class OrganizationAdmin(LogoUploadAdminMixin, CitationUrlAutocompleteMixin, admi
     @admin.action(description='Clear Description')
     def clear_description(self, request, queryset):
         updated = queryset.update(description='')
+        self.message_user(request, f"Cleared description on {updated} organization(s).")
 
     @admin.action(description='Set Stock Delisted → True')
     def set_stock_delisted_true(self, request, queryset):
@@ -474,7 +503,6 @@ class OrganizationAdmin(LogoUploadAdminMixin, CitationUrlAutocompleteMixin, admi
     def set_stock_delisted_false(self, request, queryset):
         updated = queryset.update(stock_delisted=False)
         self.message_user(request, f"Marked {updated} organization(s) as stock not delisted.")
-        self.message_user(request, f"Cleared description on {updated} organization(s).")
 
 
 for _m in OrgType:
