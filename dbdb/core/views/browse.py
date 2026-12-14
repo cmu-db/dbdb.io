@@ -36,6 +36,7 @@ from dbdb.core.models import (
     SystemVersion,
 )
 from dbdb.core.utils.filters import FilterChoice, FilterGroup
+from dbdb.core.utils.logos import MASCOT_ATTRIBUTE_SLUG
 
 
 # Descriptor for a single displayable column in the browse results table.
@@ -69,6 +70,7 @@ _STATIC_COLUMNS = [
     ColumnDef('wikipedia-url',       'Wikipedia URL',      'builtin'),
     ColumnDef('twitter-handle',      'Twitter',            'builtin'),
     ColumnDef('former-names',        'Former Names',       'builtin'),
+    ColumnDef('logo-mascot',         'Logo Mascot',        'builtin'),
     ColumnDef('compatible-with',     'Compatible With',    'relationship'),
     ColumnDef('derived-from',        'Derived From',       'relationship'),
     ColumnDef('embedded',            'Embeds / Uses',      'relationship'),
@@ -114,6 +116,7 @@ _SEARCH_PARAM_TO_COL = {
     'hosted_by':   'hosted-services',
     'inspired':    'inspired-by',
     'supported':   'supported-languages',
+    'mascot':      'logo-mascot',
 }
 
 # Maps GET param → (verb_phrase, noun_label) for title generation.
@@ -129,6 +132,7 @@ _FIELD_NAME_MAP = {
     'acquired-by':    ('Acquired By',     'Acquisition'),
     'country':        ('from',            'Country'),
     'supported':      (None, 'Supported Language'),
+    'mascot':         (None, 'Logo Mascot'),
     'wikipedia_url':  (None, 'Wikipedia URL'),
     'system_url':     (None, 'Website URL'),
     'docs_url':       (None, 'Docs URL'),
@@ -149,6 +153,7 @@ _EXISTS_FILTER_MAP = {
     'developer':      ('developer_orgs__isnull',       False),
     'acquired-by':    ('acquisitions__isnull',          False),
     'supported':      ('supported_languages__isnull',   False),
+    'mascot':         ('logo__mascot_category__isnull', False),
     'compatible':     ('compatible_with__isnull',       False),
     'derived':        ('derived_from__isnull',          False),
     'embeds':         ('embedded__isnull',              False),
@@ -213,7 +218,32 @@ _NEGATION_LOOKUPS = {
     'developer':   'developer_orgs__slug',
     'acquired-by': 'acquisitions__organization__slug',
     'supported':   'supported_languages__slug',
+    'mascot':      'logo__mascot_category__slug',
 }
+
+
+def _mascot_cell(row):
+    """Logo Mascot column data: the mascot's category (name, slug, icon), or None if uncategorized."""
+    mascot = row.get('col_mascot') or ''
+    category = row.get('col_mascot_cat_name') or ''
+    if not category:
+        return None
+    return {
+        # Hide the mascot when it only repeats the category (e.g. 'bird' in Bird)
+        'name': '' if mascot.casefold() == category.casefold() else mascot,
+        'category': category,
+        'slug': row.get('col_mascot_cat_slug') or '',
+        'icon': row.get('col_mascot_cat_icon') or '',
+        'sort': f'{category} {mascot}'.strip(),
+    }
+
+
+def _mascot_category_names(slugs=None):
+    """slug → name of the configured logo mascot categories (AttributeOptions)."""
+    qs = AttributeOption.objects.filter(attribute__slug=MASCOT_ATTRIBUTE_SLUG)
+    if slugs is not None:
+        qs = qs.filter(slug__in=slugs)
+    return dict(qs.order_by('name').values_list('slug', 'name'))
 
 def _is_doi_query(q: str) -> bool:
     return 'doi.org' in q.lower() or bool(_DOI_RE.search(q))
@@ -279,11 +309,25 @@ class BrowseView(MetadataMixin, View):
                 reverse('og_image_ss', kwargs={'pk': ss.pk}) + '?' + params
             )
         q = getattr(self, '_search_q', '')
-        if q:
+        mascot = self._og_mascot_category()
+        if q or mascot:
             n = getattr(self, '_num_results', 0)
-            params = urllib.parse.urlencode({'q': q, 'n': n})
-            return self.request.build_absolute_uri(reverse('og_image_search') + '?' + params)
+            params = {'q': q, 'n': n}
+            if mascot:
+                # Category icon above the text; without a text query, show the page title
+                params['mascot'] = mascot
+                if not q:
+                    params['title'] = getattr(self, '_browse_title', '')
+            return self.request.build_absolute_uri(
+                reverse('og_image_search') + '?' + urllib.parse.urlencode(params))
         return self.request.build_absolute_uri(static(settings.DBDB_SITE_OGIMAGE))
+
+    def _og_mascot_category(self):
+        """The mascot category slug when the browse filters on exactly one (not negated)."""
+        values = [v for v in self.request.GET.getlist('mascot') if v and v != '*' and not v.startswith('!')]
+        if len(values) != 1:
+            return None
+        return values[0] if _mascot_category_names(values) else None
 
     def get_meta_description(self, context=None):
         ss = getattr(self, '_saved_search', None)
@@ -450,6 +494,16 @@ class BrowseView(MetadataMixin, View):
                 [FilterChoice(opt.slug, opt.name) for opt in pl_attr.options.order_by('name')],
             ))
 
+        # Logo mascot categories (AttributeOptions of the 'logo-mascot' Attribute).
+        # Not an sv_field Attribute: the category is on Logo, not a SystemVersion M2M.
+        mascot_names = _mascot_category_names()
+        if mascot_names:
+            other_filtersgroups.append(FilterGroup(
+                'mascot',
+                'Logo Mascot',
+                [FilterChoice(slug, name) for slug, name in mascot_names.items()],
+            ))
+
         # Add one FilterGroup per Attribute that has a sv_field configured.
         # Adding a new Attribute in the admin automatically shows up here.
         for attr in Attribute.objects.filter(sv_field__gt='').prefetch_related('options').order_by('name'):
@@ -491,6 +545,8 @@ class BrowseView(MetadataMixin, View):
             return [countries_map.get(c, c) for c in values]
         if param in ('developer', 'acquired-by'):
             lookup = dict(Organization.objects.filter(slug__in=values).values_list('slug', 'name'))
+        elif param == 'mascot':
+            lookup = _mascot_category_names(values)
         elif param == 'supported':
             lookup = dict(
                 AttributeOption.objects
@@ -572,6 +628,7 @@ class BrowseView(MetadataMixin, View):
         search_derived = _static_param('derived')
         search_developer = _static_param('developer')
         search_supported = _static_param('supported')
+        search_mascot = _static_param('mascot')
         search_embeds = _static_param('embeds')
         search_hosted_by = _static_param('hosted_by')
         search_inspired = _static_param('inspired')
@@ -619,6 +676,7 @@ class BrowseView(MetadataMixin, View):
             'hosted_by': search_hosted_by,
             'inspired': search_inspired,
             'supported': search_supported,
+            'mascot': search_mascot,
             'suffix': search_suffix,
             'name': search_name,
         }
@@ -832,6 +890,15 @@ class BrowseView(MetadataMixin, View):
             if joined:
                 search_parts.append(f'Supporting {joined}')
 
+        # search - logo mascot category (existence handled by _EXISTS_FILTER_MAP; skip '*' here)
+        value_mascot = [v for v in search_mascot if v != '*']
+        if value_mascot:
+            sqs_filters.append(Q(logo__mascot_category__slug__in=value_mascot))
+            mascot_names = _mascot_category_names(value_mascot)
+            names = [mascot_names.get(v, v) for v in value_mascot]
+            joined = f' {op_str} '.join(names) if len(names) < 3 else f"{', '.join(names[:-1])}, {op_str} {names[-1]}"
+            search_parts.append(f'with a {joined} Logo Mascot')
+
         # search - attribute options (dynamic: one block per Attribute)
         for slug, (attr, param_slugs) in attr_searches.items():
             if search_op == and_ and len(param_slugs) > 1:
@@ -1022,6 +1089,8 @@ class BrowseView(MetadataMixin, View):
             names = _join_or(self._negation_names(param, neg_vals, countries_map))
             if param == 'supported':
                 negation_parts.append(f'Not Supporting {names}')
+            elif param == 'mascot':
+                negation_parts.append(f'without a {names} Logo Mascot')
             else:
                 verb, _ = _FIELD_NAME_MAP[param]
                 negation_parts.append(f'Not {verb} {names}')
@@ -1155,6 +1224,7 @@ class BrowseView(MetadataMixin, View):
         results = results.annotate(
             name=F('system__name'),
             slug=F('system__slug'),
+            logo_image=F('logo__image'),
             system_tags=JSONBAgg(JSONObject(name=F('tags__name'), slug=F('tags__slug'), icon=F('tags__icon')), filter=Q(tags__isnull=False), distinct=True)
         )
 
@@ -1219,7 +1289,7 @@ class BrowseView(MetadataMixin, View):
                 key = 'col_' + col_id.replace('-', '_')
                 results = results.annotate(**{key: F(fk_path)})
 
-        value_fields = ['id', 'name', 'slug', 'logo', 'logo_color', 'start_year', 'end_year', 'system_tags', 'created']
+        value_fields = ['id', 'name', 'slug', 'logo_image', 'start_year', 'end_year', 'system_tags', 'created']
         for col in attr_cols:
             value_fields.append('col_' + col.col_id.replace('-', '_'))
         if 'developer-orgs' in active_col_ids:
@@ -1238,6 +1308,14 @@ class BrowseView(MetadataMixin, View):
                 value_fields.append('col_' + col_id.replace('-', '_'))
         if 'former-names' in active_col_ids:
             value_fields.append('former_names')
+        if 'logo-mascot' in active_col_ids:
+            results = results.annotate(
+                col_mascot=F('logo__mascot'),
+                col_mascot_cat_slug=F('logo__mascot_category__slug'),
+                col_mascot_cat_name=F('logo__mascot_category__name'),
+                col_mascot_cat_icon=F('logo__mascot_category__icon'),
+            )
+            value_fields += ['col_mascot', 'col_mascot_cat_slug', 'col_mascot_cat_name', 'col_mascot_cat_icon']
 
         limit_param = get_params.get('limit', '').strip()
         limit = int(limit_param) if limit_param.isdigit() and int(limit_param) > 0 else None
@@ -1341,6 +1419,8 @@ class BrowseView(MetadataMixin, View):
                 elif col.col_id == 'former-names':
                     names = r.get('former_names') or []
                     col_values.append({'type': 'former-names', 'data': ', '.join(names)})
+                elif col.col_id == 'logo-mascot':
+                    col_values.append({'type': 'mascot', 'data': _mascot_cell(r)})
             r['col_values'] = col_values
 
         has_results = len(results) > 0

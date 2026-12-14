@@ -153,14 +153,27 @@ class OGImageSearchView(View):
     def get(self, request):
         q = request.GET.get('q', '').strip()
         n_str = request.GET.get('n', '').strip()
-        LOG.debug('OGImageSearchView: q=%r n=%r', q, n_str)
+        title = request.GET.get('title', '').strip()
+        mascot = request.GET.get('mascot', '').strip()
+        LOG.debug('OGImageSearchView: q=%r n=%r title=%r mascot=%r', q, n_str, title, mascot)
 
         im = _load_template_image()
         draw = ImageDraw.Draw(im)
         panel_w, panel_cx = _panel_geometry(im)
         LOG.debug('OGImageSearchView: canvas=%s panel_w=%d panel_cx=%d', im.size, panel_w, panel_cx)
 
-        raw_text = f'"{q}"' if q else settings.DBDB_SITE_NAME
+        # Icon of a logo mascot category (AttributeOption of the 'logo-mascot' Attribute)
+        icon_img = None
+        if mascot:
+            from dbdb.core.models import AttributeOption
+            from dbdb.core.utils.logos import MASCOT_ATTRIBUTE_SLUG
+            fa_class = (AttributeOption.objects
+                        .filter(attribute__slug=MASCOT_ATTRIBUTE_SLUG, slug=mascot)
+                        .values_list('icon', flat=True).first())
+            icon_img = _render_fa_icon(fa_class, _ICON_SIZE) if fa_class else None
+        icon_h = icon_img.height + _ICON_GAP if icon_img else 0
+
+        raw_text = f'"{q}"' if q else (title[:200] or settings.DBDB_SITE_NAME)
         font, lines = _wrap_text(raw_text, panel_w, _QUERY_FONT_MAX)
 
         count_text = _count_text(n_str)
@@ -174,9 +187,13 @@ class OGImageSearchView(View):
             LOG.debug('OGImageSearchView: count=%r font_size=%d', count_text, count_font_size)
 
         title_h = _text_block_height(font, lines)
-        total_h = title_h + (_LINE_GAP + c_h if count_text else 0)
+        total_h = icon_h + title_h + (_LINE_GAP + c_h if count_text else 0)
         y = (im.height - total_h) // 2
-        LOG.debug('OGImageSearchView: title_h=%d total_h=%d y_start=%d', title_h, total_h, y)
+        LOG.debug('OGImageSearchView: icon_h=%d title_h=%d total_h=%d y_start=%d', icon_h, title_h, total_h, y)
+
+        if icon_img:
+            im.paste(icon_img, (panel_cx - icon_img.width // 2, y), icon_img)
+            y += icon_h
 
         y = _draw_text_block(draw, font, lines, panel_cx, y, _TEXT_COLOR)
 

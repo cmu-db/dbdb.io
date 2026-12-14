@@ -278,6 +278,8 @@ OPENAI_MODEL                  = env('OPENAI_MODEL',                  default='gp
 PERPLEXITY_API_KEY            = env('PERPLEXITY_API_KEY',            default='')
 PERPLEXITY_MODEL              = env('PERPLEXITY_MODEL',              default='sonar-pro')
 OLLAMA_MODEL                  = env('OLLAMA_MODEL',                  default='qwen3.6:35b')
+# Used by extract_logo_info to describe logos; must be a vision-capable model
+OLLAMA_LOGO_MODEL             = env('OLLAMA_LOGO_MODEL',             default=OLLAMA_MODEL)
 
 CRAWLER_SPAM_CHECKER_MODEL            = env('CRAWLER_SPAM_CHECKER_MODEL', default='qwen3.6:35b')
 CRAWLER_SPAM_CHECKER_FALLBACK_MODEL_A = env('CRAWLER_SPAM_CHECKER_FALLBACK_MODEL_A', default='qwen3.6:35b')

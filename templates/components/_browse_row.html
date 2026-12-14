@@ -7,7 +7,7 @@
     data-start-year="{{ result.start_year|default:'' }}"
     data-end-year="{{ result.end_year|default:'' }}">
     <td class="r-logo">
-        {% mono_tile result.logo result.name 'recent' %}
+        {% mono_tile result.logo_image result.name 'recent' %}
     </td>
     <td data-sort-val="{{ result.name }}">
         <a href="{% url 'system' result.slug %}" class="r-name">{{ result.name }}</a>
@@ -76,6 +76,19 @@
                     {{ col_val.data|urldecode }}<i class="fas fa-external-link-alt ms-1"></i>
                 {% endif %}
                 </a>
+            {% else %}
+                <span class="r-dash">&mdash;</span>
+            {% endif %}
+        </td>
+        {% elif col_val.type == 'mascot' %}
+        {# Mascot category as an icon link to all logos in that category; the specific mascot is in the tooltip #}
+        <td class="r-model" data-sort-val="{{ col_val.data.sort|default:'' }}">
+            {% if col_val.data %}
+            <a href="{% url 'browse' %}?mascot={{ col_val.data.slug|urlencode }}"
+               class="d-inline-flex align-items-center gap-1 text-nowrap"
+               title="{% if col_val.data.name %}{{ col_val.data.name|capfirst }}: {% endif %}browse databases with a {{ col_val.data.category }} logo mascot">
+                {% if col_val.data.icon %}<i class="{{ col_val.data.icon }}"></i>{% endif %}{{ col_val.data.category }}
+            </a>
             {% else %}
                 <span class="r-dash">&mdash;</span>
             {% endif %}
