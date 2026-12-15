@@ -651,3 +651,39 @@ class LogoAdminCategoryActionTestCase(_MediaRootMixin, TestCase):
         self.gza.refresh_from_db()
         self.assertIsNone(self.rza.mascot_category)
         self.assertEqual(self.gza.mascot_category, _category('wordmark'))
+
+
+class SystemViewLogoMascotTestCase(_MediaRootMixin, TestCase):
+    """The system page factbox shows the logo mascot and its category."""
+
+    fixtures = ['adminuser.json', 'core_features.json', 'core_attributes.json', 'core_system.json']
+
+    def setUp(self):
+        super().setUp()
+        self.logo, _ = self._logo(_png_bytes([(RED, 30)]), 'sqlite.png')
+        sv = SystemVersion.objects.get(system__slug='sqlite', is_current=True)
+        sv.logo = self.logo
+        sv.save()
+        self.url = reverse('system', args=['sqlite'])
+
+    def _set(self, mascot, category):
+        Logo.objects.filter(pk=self.logo.pk).update(mascot=mascot, mascot_category=_category(category))
+        return self.client.get(self.url)
+
+    def test_mascot_with_category_link(self):
+        response = self._set('database cylinder', 'object')
+        self.assertContains(response, '<dt>Logo Mascot</dt>')
+        self.assertContains(response, 'Database Cylinder <span class="text-body-secondary mx-1">&middot;</span>')
+        self.assertContains(response, 'href="/browse?mascot=object"')
+        self.assertContains(response, _category('object').icon)
+        self.assertContains(response, 'With a Object Logo Mascot')
+
+    def test_wordmark_not_repeated(self):
+        response = self._set('wordmark', 'wordmark')
+        self.assertContains(response, 'href="/browse?mascot=wordmark"')
+        self.assertContains(response, 'fa-signature')
+        self.assertNotContains(response, 'Wordmark <span class="text-body-secondary mx-1">')
+
+    def test_hidden_without_category(self):
+        response = self._set('feather', '')
+        self.assertNotContains(response, '<dt>Logo Mascot</dt>')

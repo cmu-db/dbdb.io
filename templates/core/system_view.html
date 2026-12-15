@@ -197,6 +197,15 @@
             <dd><a href="{{ version.wikipedia_url.url }}" target="_{{ system.slug }}"><i class="fa-brands fa-wikipedia-w me-1"></i>{{ version.wikipedia_url.display_url }}</a>{% if wikipedia_url_citation %}<span class="cites">{% citation_footnote wikipedia_url_citation %}</span>{% endif %}</dd>
         </div>
         {% endif %}
+
+        {% if version.logo.mascot_category %}
+        {% with cat=version.logo.mascot_category mascot=version.logo.mascot %}
+        <div class="fact">
+            <dt>Logo Mascot</dt>
+            <dd>{% if mascot and mascot|lower != cat.name|lower %}{{ mascot|title }} <span class="text-body-secondary mx-1">&middot;</span> {% endif %}{% browse_link "mascot" cat.slug "With a "|add:cat.name|add:" Logo Mascot" cat.name|title cat.icon %}</dd>
+        </div>
+        {% endwith %}
+        {% endif %}
     </dl>
 </div>
 {% endpartialdef %}
