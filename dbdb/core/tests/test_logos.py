@@ -602,3 +602,88 @@ class BrowseMascotFilterTestCase(_MediaRootMixin, TestCase):
         self.assertEqual(iconic['Content-Type'], 'image/png')
         render.assert_called_once()
         self.assertEqual(render.call_args.args[0], 'fa-solid fa-crow')
+
+
+class LogoAdminCategoryActionTestCase(_MediaRootMixin, TestCase):
+    """The Logo admin changelist can set or clear the Logo Category in bulk."""
+
+    fixtures = ['adminuser.json']
+
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(get_user_model().objects.get(username='admin'))
+        self.url = reverse('admin:core_logo_changelist')
+        self.rza, _ = self._logo(_png_bytes([(RED, 30)]), 'rza.png')
+        self.gza, _ = self._logo(_png_bytes([(GREEN, 30)]), 'gza.png')
+        self.odb, _ = self._logo(_png_bytes([(BLUE, 30)]), 'odb.png')
+
+    def _run(self, action, *logos_):
+        return self.client.post(self.url, {'action': action,
+                                           '_selected_action': [l.pk for l in logos_]})
+
+    def test_dropdown_lists_every_category(self):
+        response = self.client.get(self.url)
+        for option in AttributeOption.objects.filter(attribute__slug=logos.MASCOT_ATTRIBUTE_SLUG):
+            self.assertContains(response, f'value="set_mascot_category_{option.slug}"')
+            self.assertContains(response, f'Set Logo Category → {option.name}')
+        self.assertContains(response, 'value="clear_mascot_category"')
+
+    def test_set_category_on_selected_logos(self):
+        response = self._run('set_mascot_category_bird', self.rza, self.gza)
+        self.assertEqual(response.status_code, 302)
+        for logo in (self.rza, self.gza):
+            logo.refresh_from_db()
+            self.assertEqual(logo.mascot_category, _category('bird'))
+        self.odb.refresh_from_db()
+        self.assertIsNone(self.odb.mascot_category)
+
+    def test_new_category_gets_an_action(self):
+        attribute = Attribute.objects.get(slug=logos.MASCOT_ATTRIBUTE_SLUG)
+        AttributeOption.objects.create(attribute=attribute, slug='killer-bee', name='Killer Bee')
+        self._run('set_mascot_category_killer-bee', self.odb)
+        self.odb.refresh_from_db()
+        self.assertEqual(self.odb.mascot_category.slug, 'killer-bee')
+
+    def test_clear_category(self):
+        Logo.objects.update(mascot_category=_category('wordmark'))
+        self._run('clear_mascot_category', self.rza)
+        self.rza.refresh_from_db()
+        self.gza.refresh_from_db()
+        self.assertIsNone(self.rza.mascot_category)
+        self.assertEqual(self.gza.mascot_category, _category('wordmark'))
+
+
+class SystemViewLogoMascotTestCase(_MediaRootMixin, TestCase):
+    """The system page factbox shows the logo mascot and its category."""
+
+    fixtures = ['adminuser.json', 'core_features.json', 'core_attributes.json', 'core_system.json']
+
+    def setUp(self):
+        super().setUp()
+        self.logo, _ = self._logo(_png_bytes([(RED, 30)]), 'sqlite.png')
+        sv = SystemVersion.objects.get(system__slug='sqlite', is_current=True)
+        sv.logo = self.logo
+        sv.save()
+        self.url = reverse('system', args=['sqlite'])
+
+    def _set(self, mascot, category):
+        Logo.objects.filter(pk=self.logo.pk).update(mascot=mascot, mascot_category=_category(category))
+        return self.client.get(self.url)
+
+    def test_mascot_with_category_link(self):
+        response = self._set('database cylinder', 'object')
+        self.assertContains(response, '<dt>Logo Mascot</dt>')
+        self.assertContains(response, 'Database Cylinder <span class="text-body-secondary mx-1">&middot;</span>')
+        self.assertContains(response, 'href="/browse?mascot=object"')
+        self.assertContains(response, _category('object').icon)
+        self.assertContains(response, 'With a Object Logo Mascot')
+
+    def test_wordmark_not_repeated(self):
+        response = self._set('wordmark', 'wordmark')
+        self.assertContains(response, 'href="/browse?mascot=wordmark"')
+        self.assertContains(response, 'fa-signature')
+        self.assertNotContains(response, 'Wordmark <span class="text-body-secondary mx-1">')
+
+    def test_hidden_without_category(self):
+        response = self._set('feather', '')
+        self.assertNotContains(response, '<dt>Logo Mascot</dt>')
