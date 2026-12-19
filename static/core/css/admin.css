@@ -32,3 +32,9 @@
     padding: 6px;
     box-sizing: border-box;
 }
+
+/* Logo thumbnails in the Logo admin list and change form */
+.admin-logo-preview {
+    max-width: 120px;
+    max-height: 60px;
+}

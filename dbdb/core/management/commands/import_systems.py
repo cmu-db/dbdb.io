@@ -64,7 +64,7 @@ from django.db.models import Q
 
 from dbdb.core.management.base import DbdbBaseCommand
 from dbdb.core.models import (
-    AttributeOption, CitationUrl, Feature, FeatureOption, Organization, System,
+    AttributeOption, CitationUrl, Feature, FeatureOption, Logo, Organization, System,
     SystemFeature, SystemVersion,
 )
 from dbdb.core.utils.citations import normalize_url, process_citation_url
@@ -583,11 +583,11 @@ class Command(DbdbBaseCommand):
                         LOG.warning("Non-integer value for %s: %r", f, field_values[f])
 
             if logo_path:
+                # Deduplicated by contents: an identical file already in use is shared
                 with open(logo_path, 'rb') as fh:
-                    sv.logo = File(fh, name=os.path.basename(logo_path))
-                    sv.save()
-            else:
-                sv.save()
+                    sv.logo, _ = Logo.objects.get_or_create_from_file(
+                        File(fh, name=os.path.basename(logo_path)))
+            sv.save()
 
             # AttributeOption M2M fields.
             for field, opts in attr_opts.items():

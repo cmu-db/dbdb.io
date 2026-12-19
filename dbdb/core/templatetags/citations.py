@@ -14,11 +14,33 @@ def citation_footnote(number: int):
     return {"number": number}
 
 @register.inclusion_tag("components/_citation_link.html")
-def citation_link(citation: CitationUrl):
+def citation_link(citation: CitationUrl, archive: bool = True):
     """
-    Renders a citation link for a CitationUrl
+    Renders the full entry for a CitationUrl: title (or URL), domain, a DEAD/SPAM
+    status box, and Modified/Accessed dates. The status box links to archive.org
+    ("Check Archive") unless archive=False.
+
+    Used in the "Citations" list at the bottom of entry pages
+    (components/_citations_list.html, included by system_view.html and
+    organization_view.html). For URLs in a factbox use citation_factbox_link.
     """
-    return {"c": citation, "Status": CitationUrl.Status}
+    return {"c": citation, "Status": CitationUrl.Status, "archive": archive}
+
+
+@register.inclusion_tag("components/_citation_factbox_link.html")
+def citation_factbox_link(citation: CitationUrl, label: str = '', icon: str = '', target: str = ''):
+    """
+    Renders a CitationUrl as a compact link showing `label` (default: its display
+    URL) with an optional leading `icon`. A SPAM URL is crossed out instead of
+    linked; a DEAD/SPAM URL is followed by its status box (no archive link).
+    Put the citation footnote after this tag so it follows the status box.
+
+    Used for the URL facts (Website, Source Code, Docs, Blog, Twitter, LinkedIn,
+    Crunchbase, Wikipedia) in the sidebar factbox of system_view.html and
+    organization_view.html. For the Citations list use citation_link.
+    """
+    return {"c": citation, "Status": CitationUrl.Status, "label": label or citation.display_url,
+            "icon": icon, "target": target or f"_cite{citation.id}"}
 
 
 @register.simple_tag

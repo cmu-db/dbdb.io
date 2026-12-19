@@ -8,12 +8,14 @@ from django.contrib.admin.widgets import AutocompleteSelect
 from django.contrib.flatpages.admin import FlatPageAdmin
 from django.contrib.flatpages.models import FlatPage
 from django.contrib.postgres.forms import SimpleArrayField
+from django.db.models import Count
 from django.urls import reverse
 from django.utils.html import format_html
 
 # local imports
 from .models import *
-from .models import Acquisition, OrgType
+from .models import Acquisition, AttributeOption, Logo, OrgType
+from .utils import logos as logo_utils
 
 # ==============================================
 # MIXINS
@@ -339,7 +341,106 @@ class OrgAcquisitionInline(admin.TabularInline):
         return format_html('<a href="{}">{}</a>', url, sv.system.name)
 
 
-class OrganizationAdminForm(forms.ModelForm):
+# ==============================================
+# LOGOS
+# ==============================================
+
+class LogoUploadFormMixin(forms.Form):
+    """Adds a file upload that is turned into a deduplicated Logo on save (see LogoUploadAdminMixin)."""
+    logo_upload = forms.FileField(
+        required=False, label='Upload logo',
+        help_text='Upload a new logo file. If an identical file already exists, that Logo is reused '
+                  'and the "Logo" selection is replaced.',
+    )
+
+
+class LogoUploadAdminMixin:
+    """Admin mixin: point obj.logo at the Logo for an uploaded file (deduplicated by hash)."""
+    autocomplete_fields = ('logo',)
+
+    def save_model(self, request, obj, form, change):
+        upload = form.cleaned_data.get('logo_upload')
+        if upload:
+            obj.logo, created = Logo.objects.get_or_create_from_file(upload)
+            if not created:
+                self.message_user(request, f"Reused existing logo '{obj.logo}' with identical contents.")
+        super().save_model(request, obj, form, change)
+
+
+@admin.register(Logo)
+class LogoAdmin(admin.ModelAdmin):
+    class Media:
+        css = {'all': ('core/css/admin.css',)}
+
+    list_display = ('id', 'preview', 'image', 'short_hash', 'filesize', 'width', 'height',
+                    'color1', 'color2', 'color3', 'mascot', 'mascot_category', 'num_versions', 'num_orgs',
+                    'modified')
+    list_filter = ('mascot_category', 'created', 'modified')
+    list_select_related = ('mascot_category',)
+    search_fields = ('image', 'hash', 'description', 'mascot')
+    readonly_fields = ('preview', 'hash', 'filesize', 'width', 'height', 'created', 'modified')
+    fields = ('preview', 'image', 'hash', 'filesize', 'width', 'height',
+              'color1', 'color2', 'color3', 'mascot', 'mascot_category', 'description', 'created', 'modified')
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).annotate(
+            _num_versions=Count('systemversion_set', distinct=True),
+            _num_orgs=Count('organization_set', distinct=True),
+        )
+
+    def save_model(self, request, obj, form, change):
+        # Keep hash/size/dimensions/colors in sync when the image file is replaced
+        if 'image' in form.changed_data:
+            obj.refresh_metadata(save=False)
+        super().save_model(request, obj, form, change)
+
+    @admin.display(description='Logo')
+    def preview(self, obj):
+        if not obj.image:
+            return '-'
+        return format_html('<img src="{}" alt="" class="admin-logo-preview">', obj.image.url)
+
+    @admin.display(description='Hash', ordering='hash')
+    def short_hash(self, obj):
+        return obj.hash[:12]
+
+    @admin.display(description='Versions', ordering='_num_versions')
+    def num_versions(self, obj):
+        return obj._num_versions
+
+    @admin.display(description='Orgs', ordering='_num_orgs')
+    def num_orgs(self, obj):
+        return obj._num_orgs
+
+    @admin.action(description='Clear Logo Category')
+    def clear_mascot_category(self, request, queryset):
+        updated = queryset.update(mascot_category=None)
+        self.message_user(request, f"Cleared logo category on {updated} logo(s).")
+
+    actions = ['clear_mascot_category']
+
+    def get_actions(self, request):
+        # Logo categories are configurable AttributeOptions, so build one
+        # "Set category" action per option at request time
+        actions = super().get_actions(request)
+        options = AttributeOption.objects.filter(
+            attribute__slug=logo_utils.MASCOT_ATTRIBUTE_SLUG).order_by('name')
+        for option in options:
+            name = f'set_mascot_category_{option.slug}'
+            actions[name] = (_make_set_mascot_category_action(option), name,
+                             f'Set Logo Category → {option.name}')
+        return actions
+
+
+def _make_set_mascot_category_action(option):
+    def _action(modeladmin, request, queryset):
+        updated = queryset.update(mascot_category=option)
+        modeladmin.message_user(request, f"Set logo category '{option.name}' on {updated} logo(s).")
+    _action.__name__ = f'set_mascot_category_{option.slug}'
+    return _action
+
+
+class OrganizationAdminForm(LogoUploadFormMixin, forms.ModelForm):
     former_names = SimpleArrayField(
         forms.CharField(),
         delimiter='\n',
@@ -362,9 +463,9 @@ class OrgHasLogoFilter(admin.SimpleListFilter):
 
     def queryset(self, request, queryset):
         if self.value() == 'yes':
-            return queryset.exclude(logo='')
+            return queryset.filter(logo__isnull=False)
         if self.value() == 'no':
-            return queryset.filter(logo='')
+            return queryset.filter(logo__isnull=True)
 
 
 def _make_set_org_type_action(member: OrgType):
@@ -377,7 +478,7 @@ def _make_set_org_type_action(member: OrgType):
 
 
 @admin.register(Organization)
-class OrganizationAdmin(CitationUrlAutocompleteMixin, admin.ModelAdmin):
+class OrganizationAdmin(LogoUploadAdminMixin, CitationUrlAutocompleteMixin, admin.ModelAdmin):
     form = OrganizationAdminForm
     list_display = ('id', 'name', 'slug', 'org_type', 'description', 'stock_symbol', 'countries', 'created', 'modified')
     list_filter = ['org_type', 'stock_exchange', 'stock_delisted', 'created', 'modified', OrgHasLogoFilter, OrgDevelopedSystemsFilter, OrgAcquisitionsFilter]
@@ -391,6 +492,7 @@ class OrganizationAdmin(CitationUrlAutocompleteMixin, admin.ModelAdmin):
     @admin.action(description='Clear Description')
     def clear_description(self, request, queryset):
         updated = queryset.update(description='')
+        self.message_user(request, f"Cleared description on {updated} organization(s).")
 
     @admin.action(description='Set Stock Delisted → True')
     def set_stock_delisted_true(self, request, queryset):
@@ -401,7 +503,6 @@ class OrganizationAdmin(CitationUrlAutocompleteMixin, admin.ModelAdmin):
     def set_stock_delisted_false(self, request, queryset):
         updated = queryset.update(stock_delisted=False)
         self.message_user(request, f"Marked {updated} organization(s) as stock not delisted.")
-        self.message_user(request, f"Cleared description on {updated} organization(s).")
 
 
 for _m in OrgType:
@@ -419,7 +520,7 @@ class SystemAdmin(admin.ModelAdmin):
     search_fields = ('name', )
     readonly_fields=('view_count', 'created', 'modified' )
 
-class SystemVersionAdminForm(forms.ModelForm):
+class SystemVersionAdminForm(LogoUploadFormMixin, forms.ModelForm):
     former_names = SimpleArrayField(
         forms.CharField(),
         delimiter='\n',
@@ -441,7 +542,7 @@ class SystemVersionCodingAgentInline(admin.TabularInline):
 
 
 @admin.register(SystemVersion)
-class SystemVersionAdmin(CitationUrlAutocompleteMixin, admin.ModelAdmin):
+class SystemVersionAdmin(LogoUploadAdminMixin, CitationUrlAutocompleteMixin, admin.ModelAdmin):
     form = SystemVersionAdminForm
     inlines = [SystemVersionCodingAgentInline]
     empty_value_display = 'unknown'

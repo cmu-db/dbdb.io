@@ -1,0 +1,17 @@
+{% comment %}
+DEAD/SPAM status box for a CitationUrl `c`. Included by:
+  - components/_citation_link.html          (citation_link tag: page Citations list) with archive=True:
+        the box links to archive.org ("Dead — Check Archive").
+  - components/_citation_factbox_link.html  (citation_factbox_link tag: system/org factbox URLs) with archive=False:
+        a plain label ("Dead"), placed between the URL and its citation footnote.
+Keep the label text flush against </span>: whitespace there shows up as a trailing gap inside the box.
+{% endcomment %}
+{% if c.status == Status.DEAD or c.status == Status.SPAM %}
+{% if archive %}
+    <a href="https://web.archive.org/web/*/{{ c.url }}*" class="citation-archive" target="_archive{{ c.id }}" title="URL is Not Available - Check archive.org">
+    <span class="cite-meta me-1">{% if c.status == Status.DEAD %}<i class="fa-solid fa-skull-crossbones"></i>Dead{% else %}<i class="fa-solid fa-poo"></i>Spam{% endif %} &mdash; Check Archive <i class="fas fa-external-link-alt"></i></span>
+    </a>
+{% else %}
+    <span class="cite-meta ms-1 px-1" title="{% if c.status == Status.DEAD %}URL is no longer available{% else %}URL was flagged as spam{% endif %}">{% if c.status == Status.DEAD %}<i class="fa-solid fa-skull-crossbones"></i>Dead{% else %}<i class="fa-solid fa-poo"></i>Spam{% endif %}</span>
+{% endif %}
+{% endif %}

@@ -46,12 +46,12 @@
     </div>
     <dl>
         {% if version.system_url %}
-        <div class="fact"><dt>Website</dt><dd><a href="{{ version.system_url.url }}" target="_{{ system.slug }}">{{ version.system_url.display_url }}</a>{% if system_url_citation %}<span class="cites">{% citation_footnote system_url_citation %}</span>{% endif %}</dd></div>
+        <div class="fact"><dt>Website</dt><dd>{% citation_factbox_link version.system_url target="_"|add:system.slug %}{% if system_url_citation %}<span class="cites">{% citation_footnote system_url_citation %}</span>{% endif %}</dd></div>
         {% endif %}
 
         {% if version.sourcerepo_url %}
         <div class="fact"><dt>Source Code</dt><dd>
-            <a href="{{ version.sourcerepo_url.url }}" target="_src_{{ system.slug }}">{{ version.sourcerepo_url.display_url }}</a>{% if sourcerepo_url_citation %}<span class="cites">{% citation_footnote sourcerepo_url_citation %}</span>{% endif %}
+            {% citation_factbox_link version.sourcerepo_url target="_src_"|add:system.slug %}{% if sourcerepo_url_citation %}<span class="cites">{% citation_footnote sourcerepo_url_citation %}</span>{% endif %}
             {% if repo_snapshot %}
               <span class="d-block small text-muted"><time datetime="{{ repo_snapshot.created|date:"c" }}">Accessed: {{ repo_snapshot.created|date:"M j, Y" }}</time></span>
               {% if repo_snapshot.archival_timestamp %}
@@ -64,11 +64,11 @@
         {% endif %}
 
         {% if version.docs_url %}
-        <div class="fact"><dt>Tech Docs</dt><dd><a href="{{ version.docs_url.url }}" target="_docs_{{ system.slug }}">{{ version.docs_url.display_url }}</a>{% if docs_url_citation %}<span class="cites">{% citation_footnote docs_url_citation %}</span>{% endif %}</dd></div>
+        <div class="fact"><dt>Tech Docs</dt><dd>{% citation_factbox_link version.docs_url target="_docs_"|add:system.slug %}{% if docs_url_citation %}<span class="cites">{% citation_footnote docs_url_citation %}</span>{% endif %}</dd></div>
         {% endif %}
 
         {% if version.blog_url %}
-        <div class="fact"><dt>Blog</dt><dd><a href="{{ version.blog_url.url }}" target="_blog_{{ system.slug }}">{{ version.blog_url.display_url }}</a>{% if blog_url_citation %}<span class="cites">{% citation_footnote blog_url_citation %}</span>{% endif %}</dd></div>
+        <div class="fact"><dt>Blog</dt><dd>{% citation_factbox_link version.blog_url target="_blog_"|add:system.slug %}{% if blog_url_citation %}<span class="cites">{% citation_footnote blog_url_citation %}</span>{% endif %}</dd></div>
         {% endif %}
 
         {% if developer_orgs %}
@@ -187,15 +187,24 @@
         {% if version.twitter_url %}
         <div class="fact">
             <dt>Twitter</dt>
-            <dd><a href="{{ version.twitter_url.url }}" target="_twitter_{{ system.slug }}"><i class="fa-brands fa-twitter"></i>{{ version.twitter_handle }}</a>{% if twitter_url_citation %}<span class="cites">{% citation_footnote twitter_url_citation %}</span>{% endif %}</dd>
+            <dd>{% citation_factbox_link version.twitter_url label=version.twitter_handle icon="fa-brands fa-twitter" target="_twitter_"|add:system.slug %}{% if twitter_url_citation %}<span class="cites">{% citation_footnote twitter_url_citation %}</span>{% endif %}</dd>
         </div>
         {% endif %}
 
         {% if version.wikipedia_url %}
         <div class="fact">
             <dt>Wikipedia</dt>
-            <dd><a href="{{ version.wikipedia_url.url }}" target="_{{ system.slug }}"><i class="fa-brands fa-wikipedia-w me-1"></i>{{ version.wikipedia_url.display_url }}</a>{% if wikipedia_url_citation %}<span class="cites">{% citation_footnote wikipedia_url_citation %}</span>{% endif %}</dd>
+            <dd>{% citation_factbox_link version.wikipedia_url icon="fa-brands fa-wikipedia-w me-1" target="_"|add:system.slug %}{% if wikipedia_url_citation %}<span class="cites">{% citation_footnote wikipedia_url_citation %}</span>{% endif %}</dd>
         </div>
+        {% endif %}
+
+        {% if version.logo.mascot_category %}
+        {% with cat=version.logo.mascot_category mascot=version.logo.mascot %}
+        <div class="fact">
+            <dt>Logo Mascot</dt>
+            <dd>{% if mascot and mascot|lower != cat.name|lower %}{{ mascot|title }} <span class="text-body-secondary mx-1">&middot;</span> {% endif %}{% browse_link "mascot" cat.slug "With a "|add:cat.name|add:" Logo Mascot" cat.name|title cat.icon %}</dd>
+        </div>
+        {% endwith %}
         {% endif %}
     </dl>
 </div>

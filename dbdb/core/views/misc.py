@@ -61,13 +61,15 @@ class EmptyFieldsView(View):
             if f.name.endswith("_citations") and not include_citations:
                 continue
 
+            # The logo is a ForeignKey to Logo, but it is still searchable
+            if f.name == "logo":
+                version_fields.extend(["logo", "logo__SVG"])
+                continue
+
             if type(f) not in IGNORE_TYPES and \
                f.name not in IGNORE_NAMES:
                 version_fields.append(f.name)
 
-                # SPECIAL!
-                # I want to be able to find all the non-SVG logos
-                if f.name == "logo": version_fields.append(f.name + "__SVG")
 
         version_fields.extend(_REVERSE_FK_FIELDS)
         return version_fields
@@ -100,7 +102,12 @@ class EmptyFieldsView(View):
                     field = SystemVersion._meta.get_field(search_field[:-5])
                     field_name = field.name
                     field_type = type(field)
-                    query = Q(logo__endswith=".svg")
+                    query = Q(logo__image__endswith=".svg")
+                elif search_field == "logo":
+                    field = SystemVersion._meta.get_field("logo")
+                    field_name = field.name
+                    field_type = type(field)
+                    query = Q(logo__isnull=True)
                 else:
                     field = SystemVersion._meta.get_field(search_field)
                     field_name = field.name
