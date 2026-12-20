@@ -52,7 +52,7 @@ class CitationFactboxLinkTagTestCase(TestCase):
         c = CitationUrl.objects.create(url='https://odb.example.com/', status=Status.DEAD)
         html = _render('{% citation_factbox_link c label="ODB" icon="fa-brands fa-twitter" %}', c=c)
         self.assertIn('href="https://odb.example.com/"', html)
-        self.assertIn('<i class="fa-brands fa-twitter me-1"></i>ODB', html)
+        self.assertIn('<i class="fa-brands fa-twitter"></i>ODB', html)
         # No whitespace after the label inside the box
         self.assertRegex(html, r'<span class="cite-meta ms-1 px-1"[^>]*><i class="fa-solid fa-skull-crossbones"></i>Dead</span>')
         self.assertNotIn(ARCHIVE, html)
@@ -187,14 +187,14 @@ class FactboxShortUrlPageTestCase(TestCase):
         html = self.client.get(reverse('system', args=['sqlite'])).content.decode()
 
         source = _fact(html, 'Source Code')
-        self.assertIn('<i class="fa-brands fa-github me-1"></i>/wu-tang/clan</a>', source)
+        self.assertIn('<i class="fa-brands fa-github"></i>/wu-tang/clan</a>', source)
         self.assertIn('title="https://github.com/wu-tang/clan"', source)
-        self.assertIn('<i class="fa-brands fa-wikipedia-w me-1"></i>Wu-Tang Clan</a>', _fact(html, 'Wikipedia'))
+        self.assertIn('<i class="fa-brands fa-wikipedia-w"></i>Wu-Tang Clan</a>', _fact(html, 'Wikipedia'))
 
     def test_organization_factbox_short_urls(self):
         cb = CitationUrl.objects.create(url='https://www.crunchbase.com/organization/shaolin', status=Status.VALID)
         site = CitationUrl.objects.create(url='https://shaolin.example.com/', status=Status.VALID)
         Organization.objects.create(name='Shaolin', slug='shaolin', url=site, crunchbase_url=cb)
         html = self.client.get(reverse('organization', args=['shaolin'])).content.decode()
-        self.assertIn('<i class="fa-solid fa-sack-dollar me-1"></i>/organization/shaolin</a>', _fact(html, 'Crunchbase'))
-        self.assertIn('<i class="fa-solid fa-globe me-1"></i>shaolin.example.com</a>', _fact(html, 'Website'))
+        self.assertIn('<i class="fa-solid fa-sack-dollar"></i>/organization/shaolin</a>', _fact(html, 'Crunchbase'))
+        self.assertIn('<i class="fa-solid fa-globe"></i>shaolin.example.com</a>', _fact(html, 'Website'))

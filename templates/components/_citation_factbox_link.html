@@ -7,9 +7,9 @@ The full Citations list uses components/_citation_link.html instead.
 {% endcomment %}
 {% spaceless %}
 {% if c.status == Status.SPAM %}
-    <span class="text-muted text-decoration-line-through" title="Disabled URL because it was flagged as spam: {{ c.display_url }}">{% if icon %}<i class="{{ icon }} me-1"></i>{% endif %}{{ label }}</span>
+    <span class="text-muted text-decoration-line-through" title="Disabled URL because it was flagged as spam: {{ c.display_url }}">{% if icon %}<i class="{{ icon }}"></i>{% endif %}{{ label }}</span>
 {% else %}
-    <a href="{{ c.url }}" target="{{ target }}" title="{{ c.display_url }}">{% if icon %}<i class="{{ icon }} me-1"></i>{% endif %}{{ label }}</a>
+    <a href="{{ c.url }}" target="{{ target }}" title="{{ c.display_url }}">{% if icon %}<i class="{{ icon }}"></i>{% endif %}{{ label }}</a>
 {% endif %}
 {% include "components/_citation_status.html" with archive=False %}
 {% endspaceless %}
