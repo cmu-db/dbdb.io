@@ -16,6 +16,9 @@
   --sans:  'IBM Plex Sans', system-ui, -apple-system, sans-serif;
   --mono:  'IBM Plex Mono', ui-monospace, 'SF Mono', monospace;
 
+  /* Standard size for small uppercase labels: .tag-badge and .activity-level */
+  --label-font-size: .8rem;
+
   /* Light — warm paper */
   --paper:    #f4f4f4;
   --surface:  #ffffff;
@@ -60,6 +63,13 @@
   --chart-text:    var(--ink);
   --chart-surface: var(--surface);
 
+  /* Activity level badges: white text on these, so they stay dark in both
+     themes (dark mode pins them to the light-theme values below) */
+  --activity-high:     var(--ok);
+  --activity-medium:   var(--warn);
+  --activity-low:      var(--ink-soft);
+  --activity-inactive: var(--muted);
+
   /* Bootstrap override */
   --bs-focus-ring-color: color-mix(in srgb, var(--accent) 60%, transparent);
   --bs-focus-ring-width: 0.25rem;
@@ -83,6 +93,9 @@
   --tint:     rgba(240,64,92,0.10);
   --ok:       #4fbd8a;
   --warn:     #ffc55a;
+  --activity-high:   #1f8a5b;
+  --activity-medium: #7a5a00;
+  --activity-low:    #514c44;
 }
 
 /* ============================================================
@@ -1015,7 +1028,7 @@ table.rtable tbody tr { transition: background .15s; }
 table.rtable tbody tr:hover { background: var(--tint); }
 .r-logo { width: 52px; }
 .r-logo .mono-tile { width: 38px; height: 38px; font-size: .82rem; }
-.r-name { font-family: var(--serif); font-weight: 600; font-size: 1.04rem; color: var(--ink); line-height: 1.2; }
+.r-name { font-family: var(--serif); font-weight: 600; font-size: 1.2rem; color: var(--ink); line-height: 1.2; }
 table.rtable tbody tr:hover .r-name { color: var(--accent); }
 .r-year { font-family: var(--mono); font-size: .8rem; color: var(--ink-soft); white-space: nowrap; }
 .r-country { font-family: var(--mono); font-size: .74rem; color: var(--ink-soft); white-space: nowrap; }
@@ -1025,23 +1038,21 @@ table.rtable tbody tr:hover .r-name { color: var(--accent); }
 .acq-item + .acq-item::before { content: ", "; }
 .tag-cell { width: 1%; }
 /*.tag-stack { display: flex; flex-wrap: wrap; gap: .35rem; }*/
-.tag-stack .tag-badge { font-size: 0.5rem !important; }
 .tag-stack-col { flex-direction: column; }
 .tag-stack-col-start { flex-direction: column; align-items: flex-start; }
 
 /* tag badges */
 .tag-badge {
-  font-family: var(--mono); text-transform: uppercase; letter-spacing: .05em; font-size: 1rem;
+  font-family: var(--mono); text-transform: uppercase; letter-spacing: .05em; font-size: var(--label-font-size);
   border: 1px solid var(--rule); background: var(--surface); color: var(--ink-soft);
   padding: .28rem .5rem; display: inline-flex; align-items: center; gap: .35rem; white-space: nowrap;
   transition: border-color .15s, color .15s;
 }
 @media (width < 48rem) {
-  .tag-badge { font-size: 0.7rem }
+  .tag-badge { font-size: .65rem; }
 }
 .tag-badge i { font-size: .7rem; color: var(--muted); }
 
-.rtable .tag-badge { font-size: .65rem; }
 .tag-badge:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
 .tag-badge:hover span { text-decoration: dotted underline; }
 .tag-badge:hover i { color: var(--accent); }
@@ -1655,14 +1666,14 @@ div.systems-extra { margin-top: 20px; }
 
 /* Git activity level label (templates/components/_activity_level.html), styled like .cite-meta */
 .activity-level {
-  font-family: var(--mono); font-size: .62rem; text-transform: uppercase; letter-spacing: .05em;
-  border: 1px solid currentColor; white-space: nowrap;
+  font-family: var(--mono); font-size: var(--label-font-size); font-weight: 700;
+  text-transform: uppercase; letter-spacing: .05em; color: #fff; white-space: nowrap;
 }
-.activity-level-high     { color: var(--ok); }
-.activity-level-medium   { color: var(--warn); }
-.activity-level-low      { color: var(--ink-soft); border-color: var(--rule); }
-.activity-level-inactive { color: var(--muted); border-color: var(--rule); border-style: dashed; }
-a.activity-level-link:hover .activity-level { background: var(--tint); }
+.activity-level-high     { background: var(--activity-high); }
+.activity-level-medium   { background: var(--activity-medium); }
+.activity-level-low      { background: var(--activity-low); }
+.activity-level-inactive { background: var(--activity-inactive); }
+a.activity-level-link:hover .activity-level { filter: brightness(1.2); }
 
 /* 52-week commit sparkline in the factbox (templates/components/_activity_sparkline.html) */
 .activity-spark { vertical-align: middle; overflow: visible; }

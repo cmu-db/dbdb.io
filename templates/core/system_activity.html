@@ -22,38 +22,45 @@
         </div>
 
         {% for chart in charts %}
-            {% include "components/_chart.html" with chart=chart %}
+        <div id="{{ chart.id }}" class="entry-section">
+            <h2>{{ chart.title }}</h2>
+            <hr class="sec-rule">
+            {% include "components/_chart.html" with chart=chart in_section=True %}
+        </div>
         {% endfor %}
 
-        <h2 class="dbdb-chart-title mt-4 mb-2">Recent Weeks</h2>
-        <div class="table-responsive">
-            <table class="rtable">
-                <thead>
-                    <tr>
-                        <th><span class="visually-hidden">Week of</span></th>
-                        <th class="text-end">Commits</th>
-                        <th class="text-end">Authors</th>
-                        <th class="text-end">PRs Merged</th>
-                        <th class="text-end">Issues Closed</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for row in recent %}
-                    <tr>
-                        <td>{# Weeks always start on Sunday, so the weekday is left out; on phones the year wraps below #}<time datetime="{{ row.week|date:"Y-m-d" }}"><span class="text-nowrap">{{ row.week|date:"M j" }}</span><span class="d-none d-sm-inline">,</span> <span class="d-block d-sm-inline">{{ row.week|date:"Y" }}</span></time></td>
-                        <td class="text-end">{{ row.commits|intcomma }}</td>
-                        <td class="text-end">{{ row.authors|intcomma }}</td>
-                        <td class="text-end">{% if row.prs is None %}<span class="r-dash">&mdash;</span>{% else %}{{ row.prs|floatformat:"0g" }}{% endif %}</td>
-                        <td class="text-end">{% if row.issues is None %}<span class="r-dash">&mdash;</span>{% else %}{{ row.issues|floatformat:"0g" }}{% endif %}</td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
+        <div id="recent" class="entry-section">
+            <h2>Recent Weeks</h2>
+            <hr class="sec-rule">
+            <div class="table-responsive">
+                <table class="rtable">
+                    <thead>
+                        <tr>
+                            <th><span class="visually-hidden">Week of</span></th>
+                            <th class="text-end">Commits</th>
+                            <th class="text-end">Authors</th>
+                            <th class="text-end">PRs Merged</th>
+                            <th class="text-end">Issues Closed</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for row in recent %}
+                        <tr>
+                            <td>{# Weeks always start on Sunday, so the weekday is left out; on phones the year wraps below #}<time datetime="{{ row.week|date:"Y-m-d" }}"><span class="text-nowrap">{{ row.week|date:"M j" }}</span><span class="d-none d-sm-inline">,</span> <span class="d-block d-sm-inline">{{ row.week|date:"Y" }}</span></time></td>
+                            <td class="text-end">{{ row.commits|intcomma }}</td>
+                            <td class="text-end">{{ row.authors|intcomma }}</td>
+                            <td class="text-end">{% if row.prs is None %}<span class="r-dash">&mdash;</span>{% else %}{{ row.prs|floatformat:"0g" }}{% endif %}</td>
+                            <td class="text-end">{% if row.issues is None %}<span class="r-dash">&mdash;</span>{% else %}{{ row.issues|floatformat:"0g" }}{% endif %}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <p class="small text-muted mt-2">
+                Merge commits and bot accounts are not counted. Pull requests and issues are estimated from
+                the changes between weekly repository snapshots, spread evenly across the weeks in between.
+            </p>
         </div>
-        <p class="small text-muted mt-2">
-            Merge commits and bot accounts are not counted. Pull requests and issues are estimated from
-            the changes between weekly repository snapshots, spread evenly across the weeks in between.
-        </p>
         {% else %}
         <p class="text-muted">No activity collected yet.</p>
         {% endif %}

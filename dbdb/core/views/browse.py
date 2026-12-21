@@ -49,7 +49,9 @@ from dbdb.core.utils.repositories import activity as activity_utils
 #   'supported-lang' → AttributeOption M2M with an icon field (supported_languages)
 #   'feature'      → FeatureOption value fetched via SystemFeature
 #   'attribute'    → AttributeOption M2M driven by Attribute.sv_field
-ColumnDef = collections.namedtuple('ColumnDef', ['col_id', 'label', 'col_type'])
+# `label` names the column in the column picker and filters; `header` is an
+# optional shorter name for the results table's column header (defaults to label).
+ColumnDef = collections.namedtuple('ColumnDef', ['col_id', 'label', 'col_type', 'header'], defaults=(None,))
 
 # Columns shown when the user hasn't customised the ?cols= param.
 DEFAULT_COLS = ['data-model', 'start-year', 'tags']
@@ -73,7 +75,7 @@ _STATIC_COLUMNS = [
     ColumnDef('twitter-handle',      'Twitter',            'builtin'),
     ColumnDef('former-names',        'Former Names',       'builtin'),
     ColumnDef('logo-mascot',         'Logo Mascot',        'builtin'),
-    ColumnDef('activity',            'Source Repo Activity', 'builtin'),
+    ColumnDef('activity',            'Source Repo Activity', 'builtin', 'Activity'),
     ColumnDef('compatible-with',     'Compatible With',    'relationship'),
     ColumnDef('derived-from',        'Derived From',       'relationship'),
     ColumnDef('embedded',            'Embeds / Uses',      'relationship'),

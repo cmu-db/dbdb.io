@@ -191,7 +191,7 @@
                                 <span class="d-inline d-md-none">{{ col.label|slice:":5" }}</span>
                                 {% endif %}
                             {% else %}
-                                {{ col.label }}
+                                {{ col.header|default:col.label }}
                             {% endif %}
                             <i class="fas fa-sort caret sort-arrow"></i>
                         </button>
