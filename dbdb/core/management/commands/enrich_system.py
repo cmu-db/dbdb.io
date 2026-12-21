@@ -2,7 +2,11 @@
 enrich_system — fill missing SystemVersion fields using an LLM.
 
 Usage:
-    python manage.py enrich_system <slug> [options]
+    python manage.py enrich_system <keyword> [<keyword> ...] [options]
+
+A keyword made of digits only matches System.id exactly (``enrich_system 123``
+selects the system with id=123, not slugs containing "123"). Any other keyword
+matches every system whose slug contains it (case-insensitive).
 
 For each empty field on the current SystemVersion, the command:
   1. Crawls the system's known URLs (system_url, docs_url, sourcerepo_url, wikipedia_url)
@@ -10,6 +14,11 @@ For each empty field on the current SystemVersion, the command:
   3. Validates the LLM-suggested citations via fetch_url_metadata()
   4. Saves a new SystemVersion with approved=False (pending) containing only the
      suggested values for fields that were empty — existing data is never overwritten
+
+With --start-year-from-git, a missing start_year is taken from the year of the
+first commit in the system's sourcerepo_url (any git host), reusing the clone in
+DBDB_SOURCEREPO_DIRECTORY, and the repo URL is added as its citation. The LLM
+is only asked for start_year if that fails.
 """
 import logging
 import re
@@ -36,6 +45,7 @@ from dbdb.core.models import (
 from dbdb.core.utils.citations import crawl_citation_url, normalize_url, process_citation_url
 from dbdb.core.utils.enrichment import BaseEnricher, build_system_enrichment_tool, build_url_extraction_tool
 from dbdb.core.utils.repositories import GitHubCollector
+from dbdb.core.utils.repository import get_repo_start_year
 from dbdb.core.utils.versions import clone_system_version, finalize_new_version
 
 LOG = logging.getLogger(__name__)
@@ -157,6 +167,8 @@ def _get_missing_features(version: SystemVersion) -> list[Feature]:
 
 class Command(EnricherBaseCommand):
     help = 'Fill missing SystemVersion fields using an LLM and save a pending version'
+    keywords_help = ('One or more systems to match: a numeric keyword matches System.id exactly, '
+                     'anything else matches slugs containing it')
 
     def add_arguments(self, parser: ArgumentParser):
         super().add_arguments(parser)
@@ -170,6 +182,10 @@ class Command(EnricherBaseCommand):
         parser.add_argument('--add-tag', metavar='TAG', default=None,
                             help='Create a new approved SystemVersion adding TAG to the target '
                                  'systems (matched by name or slug). Skips LLM enrichment.')
+        parser.add_argument('--start-year-from-git', action='store_true',
+                            help="If start_year is missing, use the year of the first commit in the "
+                                 "system's sourcerepo_url (reusing the clone in DBDB_SOURCEREPO_DIRECTORY) "
+                                 "instead of asking the LLM. Falls back to the LLM if it cannot be determined.")
 
     def handle(self, *args, **options):
         seen = {}
@@ -424,8 +440,6 @@ class Command(EnricherBaseCommand):
 
     def _enrich_one(self, system: System, current: SystemVersion, options: dict) -> bool:
         dry_run: bool = options['dry_run']
-        model_override: str | None = options['model']
-        per_feature: bool = options['per_feature']
         requested_fields: list[str] | None = (
             [f.strip() for f in options['fields'].split(',')]
             if options['fields'] else None
@@ -437,11 +451,19 @@ class Command(EnricherBaseCommand):
         # --- 2. Identify missing fields ---
         skip_fields = set(options['skip_field'])
         force_fields = set(options.get('force_field') or [])
-        missing_fields = [
-            f for f in _get_missing_fields(current, requested_fields, force=force_fields)
-            if f not in skip_fields
-        ]
         missing_features = [f for f in _get_missing_features(current) if f.slug not in skip_fields]
+        if requested_fields is not None:
+            # --fields restricts features too: only those whose slug is listed
+            feature_slugs = {f.slug for f in Feature.objects.all()}
+            missing_features = [f for f in missing_features if f.slug in requested_fields]
+            requested_fields = [f for f in requested_fields if f not in feature_slugs]
+            candidate_fields = (
+                _get_missing_fields(current, requested_fields, force=force_fields)
+                if requested_fields else list(force_fields)
+            )
+        else:
+            candidate_fields = _get_missing_fields(current, None, force=force_fields)
+        missing_fields = [f for f in candidate_fields if f not in skip_fields]
 
         if not missing_fields and not missing_features:
             self.stdout.write(self.style.SUCCESS("All fields are already filled. Nothing to do."))
@@ -452,114 +474,41 @@ class Command(EnricherBaseCommand):
         if missing_features:
             self.stdout.write(f"Missing features: {len(missing_features)} of {Feature.objects.count()}")
 
-        # --- 3. Crawl existing URLs (opt-in via --include-urls) ---
-        crawled_pages: dict[str, str] = {}
-        if options['include_urls']:
-            self.stdout.write("Crawling existing URLs...")
-            crawled_pages = _crawl_existing_urls(current, system, recrawl_after=options['recrawl_after'], skip_spamcheck=options['skip_spamcheck'])
-            self.stdout.write(f"  Crawled {len(crawled_pages)} page(s)")
-
-        # --- 3b. Fetch README from GitHub source repo ---
+        # --- 2b. Derive start_year from the source repo's first commit ---
+        git_start_year: int | None = None
         sourcerepo: CitationUrl | None = current.sourcerepo_url
-        if sourcerepo and 'github.com' in sourcerepo.url.lower():
-            try:
-                token = getattr(settings, 'GITHUB_API_TOKEN', None) or None
-                collector = GitHubCollector(token=token, delete_on_exit=False)
-                collector.clone_url(sourcerepo.url, pull=False)
-                readme = collector.get_readme()
-                if readme:
-                    crawled_pages[f"{sourcerepo.url}/README.md"] = readme
-                    self.stdout.write(f"  Fetched README.md from {sourcerepo.url} ({len(readme):,} chars)")
+        if options.get('start_year_from_git') and 'start_year' in missing_fields:
+            if sourcerepo is None:
+                self.stdout.write("  No sourcerepo_url; start_year will be left to the LLM")
+            else:
+                git_start_year = get_repo_start_year(sourcerepo.url)
+                if git_start_year:
+                    missing_fields.remove('start_year')
+                    self.stdout.write(f"  start_year={git_start_year} from first commit in {sourcerepo.url}")
                 else:
-                    self.stdout.write(f"  No README.md found in {sourcerepo.url}")
-            except Exception:
-                LOG.warning("Could not fetch README from %s", sourcerepo.url, exc_info=True)
-        else:
-            LOG.warning(f"Not retrieving {system.name} README [sourcerepo={sourcerepo}]")
+                    self.stdout.write(f"  Could not get first commit year from {sourcerepo.url}; "
+                                      f"start_year will be left to the LLM")
 
-        # --- 4. Load taxonomy ---
-        features = list(Feature.objects.prefetch_related('options').order_by('category', 'label'))
-        missing_sv_fields = [f for f in missing_fields if f in M2M_ATTR_SLUGS]
-        attributes = list(
-            Attribute.objects
-            .filter(sv_field__in=missing_sv_fields)
-            .prefetch_related('options')
-            .order_by('name')
-        )
-
-        # --- 5. Call LLM ---
+        need_llm = bool(missing_fields or missing_features)
         enrichment: dict = {}
-
-        org_names = [o.name for o in current.developer_orgs.all()]
-        enricher.set_context(name=system.name, organization=org_names[0] if org_names else '')
-
-        if not per_feature:
-            # Single comprehensive call
-            self.stdout.write("Calling LLM (single call)...")
-            prompt = enricher.build_system_prompt(system=system, current_version=current,
-                                                  fields=missing_fields + (['features'] if missing_features else []),
-                                                  features=missing_features, attributes=attributes,
-                                                  crawled_pages=crawled_pages)
-            LOG.debug(prompt)
-            # sys.exit(1)
-            try:
-                tool = build_system_enrichment_tool(missing_fields, missing_features, attributes)
-                enrichment = enricher.call_llm(prompt, tool, model_override, dry_run=dry_run)
-            except Exception as e:
-                raise CommandError(f"LLM call failed: {e}")
-        else:
-            # Per-feature calls — merge results into enrichment dict
-            if missing_fields:
-                self.stdout.write("Calling LLM for metadata fields...")
-                prompt = enricher.build_system_prompt(system=system, current_version=current, fields=missing_fields,
-                                                      features=[], attributes=attributes, crawled_pages=crawled_pages)
-                try:
-                    tool = build_system_enrichment_tool(missing_fields, [], attributes)
-                    enrichment = enricher.call_llm(prompt, tool, model_override, dry_run=dry_run)
-                except Exception as e:
-                    raise CommandError(f"LLM call failed: {e}")
-
-            enrichment.setdefault('citations', [])
-            for feature in missing_features:
-                self.stdout.write(f"  Calling LLM for feature: {feature.label}")
-                prompt = enricher.build_feature_prompt(system, feature, crawled_pages)
-                try:
-                    feature_tool = build_system_enrichment_tool([], [feature], [])
-                    result = enricher.call_llm(prompt, feature_tool, model_override, dry_run=dry_run)
-                    key = f"feature_{feature.get_sanitized_label()}"
-                    if key in result:
-                        enrichment[key] = result[key]
-                    enrichment['citations'].extend(result.get('citations', []))
-                except Exception as e:
-                    LOG.warning(f"LLM call failed for feature {feature.slug}: {e}")
-
-        # --- 6. Validate citations ---
-        self.stdout.write("Validating citations...")
-        raw_citations = enrichment.get('citations', [])
-        valid_citations = enricher.validate_citations(raw_citations, system, skip_spamcheck=options['skip_spamcheck'])
-        self.stdout.write(f"  {len(valid_citations)}/{len(raw_citations)} citations valid")
-
-        # Drop citations that are simply the system's own known URLs — those are
-        # already stored as FK fields and should not also appear as free citations.
-        known_urls = {
-            c.url
-            for field in URL_FK_FIELDS
-            if (c := getattr(current, field)) is not None
-        }
-        before = len(valid_citations)
-        valid_citations = {url: val for url, val in valid_citations.items() if url not in known_urls}
-        if len(valid_citations) < before:
-            self.stdout.write(f"  Excluded {before - len(valid_citations)} known system URL(s) from citations")
+        valid_citations: dict = {}
+        if need_llm:
+            enrichment, valid_citations = self._call_llm_for_system(
+                system, current, enricher, missing_fields, missing_features, options,
+            )
 
         # --- 7. Dry-run exit ---
         if dry_run:
-            return
+            return True
+
+        if git_start_year is None and not need_llm:
+            return False
 
         # --- 8. Build and save pending SystemVersion ---
         bot_user = User.objects.get(username=settings.DBDB_BOT_ACCOUNT)
+        source = f"model: {enricher.get_last_model()}" if need_llm else "git first commit"
 
         with transaction.atomic():
-            last_model = enricher.get_last_model()
             existing_pending = system.pending_version()
             if existing_pending:
                 new_sv = existing_pending
@@ -569,11 +518,17 @@ class Command(EnricherBaseCommand):
                     current,
                     approved=False,
                     creator=bot_user,
-                    comment=f"Auto-enriched by enrich_system (model: {last_model})",
+                    comment=f"Auto-enriched by enrich_system ({source})",
                 )
 
-            # Apply simple text / int fields
             changed_fields: list[str] = []
+            if git_start_year is not None:
+                new_sv.start_year = git_start_year
+                new_sv.start_year_citations.add(sourcerepo)
+                changed_fields.append('start_year')
+                self.stdout.write(f"  cite  start_year: {sourcerepo.url}")
+
+            # Apply simple text / int fields
             for field in SIMPLE_TEXT_FIELDS:
                 if field in missing_fields:
                     val = enrichment.get(field, '')
@@ -683,7 +638,7 @@ class Command(EnricherBaseCommand):
 
             # Update comment with the list of changed fields, appending to any existing text
             all_changed = changed_fields + [f"feature:{s}" for s in features_filled]
-            new_comment = f"Auto-enriched by enrich_system (model: {last_model})"
+            new_comment = f"Auto-enriched by enrich_system ({source})"
             if all_changed:
                 new_comment += f": {', '.join(all_changed)}"
             if existing_pending and new_sv.comment:
@@ -700,6 +655,8 @@ class Command(EnricherBaseCommand):
             f for f in missing_fields
             if enrichment.get(f) not in (None, '', [], {})
         ]
+        if git_start_year is not None:
+            fields_filled.insert(0, 'start_year')
         if fields_filled:
             self.stdout.write(f"Fields filled: {', '.join(fields_filled)}")
         if features_filled:
@@ -708,3 +665,112 @@ class Command(EnricherBaseCommand):
         domain = Site.objects.get_current().domain
         self.stdout.write(f"Review and approve: http://{domain}{new_sv.get_diff_url()}")
         return True
+
+    def _call_llm_for_system(self, system: System, current: SystemVersion, enricher: BaseEnricher,
+                             missing_fields: list[str], missing_features: list[Feature],
+                             options: dict) -> tuple[dict, dict]:
+        """Gather context, call the LLM for *missing_fields*/*missing_features*, and validate
+        the suggested citations. Returns (enrichment, valid_citations)."""
+        dry_run: bool = options['dry_run']
+        model_override: str | None = options['model']
+        per_feature: bool = options['per_feature']
+        enrichment: dict = {}
+
+        # --- 3. Crawl existing URLs (opt-in via --include-urls) ---
+        crawled_pages: dict[str, str] = {}
+        if options['include_urls']:
+            self.stdout.write("Crawling existing URLs...")
+            crawled_pages = _crawl_existing_urls(current, system, recrawl_after=options['recrawl_after'], skip_spamcheck=options['skip_spamcheck'])
+            self.stdout.write(f"  Crawled {len(crawled_pages)} page(s)")
+
+        # --- 3b. Fetch README from GitHub source repo ---
+        sourcerepo: CitationUrl | None = current.sourcerepo_url
+        if sourcerepo and 'github.com' in sourcerepo.url.lower():
+            try:
+                token = getattr(settings, 'GITHUB_API_TOKEN', None) or None
+                collector = GitHubCollector(token=token, delete_on_exit=False)
+                collector.clone_url(sourcerepo.url, pull=False)
+                readme = collector.get_readme()
+                if readme:
+                    crawled_pages[f"{sourcerepo.url}/README.md"] = readme
+                    self.stdout.write(f"  Fetched README.md from {sourcerepo.url} ({len(readme):,} chars)")
+                else:
+                    self.stdout.write(f"  No README.md found in {sourcerepo.url}")
+            except Exception:
+                LOG.warning("Could not fetch README from %s", sourcerepo.url, exc_info=True)
+        else:
+            LOG.warning(f"Not retrieving {system.name} README [sourcerepo={sourcerepo}]")
+
+        # --- 4. Load taxonomy ---
+        features = list(Feature.objects.prefetch_related('options').order_by('category', 'label'))
+        missing_sv_fields = [f for f in missing_fields if f in M2M_ATTR_SLUGS]
+        attributes = list(
+            Attribute.objects
+            .filter(sv_field__in=missing_sv_fields)
+            .prefetch_related('options')
+            .order_by('name')
+        )
+
+        # --- 5. Call LLM ---
+
+        org_names = [o.name for o in current.developer_orgs.all()]
+        enricher.set_context(name=system.name, organization=org_names[0] if org_names else '')
+
+        if not per_feature:
+            # Single comprehensive call
+            self.stdout.write("Calling LLM (single call)...")
+            prompt = enricher.build_system_prompt(system=system, current_version=current,
+                                                  fields=missing_fields + (['features'] if missing_features else []),
+                                                  features=missing_features, attributes=attributes,
+                                                  crawled_pages=crawled_pages)
+            LOG.debug(prompt)
+            # sys.exit(1)
+            try:
+                tool = build_system_enrichment_tool(missing_fields, missing_features, attributes)
+                enrichment = enricher.call_llm(prompt, tool, model_override, dry_run=dry_run)
+            except Exception as e:
+                raise CommandError(f"LLM call failed: {e}")
+        else:
+            # Per-feature calls — merge results into enrichment dict
+            if missing_fields:
+                self.stdout.write("Calling LLM for metadata fields...")
+                prompt = enricher.build_system_prompt(system=system, current_version=current, fields=missing_fields,
+                                                      features=[], attributes=attributes, crawled_pages=crawled_pages)
+                try:
+                    tool = build_system_enrichment_tool(missing_fields, [], attributes)
+                    enrichment = enricher.call_llm(prompt, tool, model_override, dry_run=dry_run)
+                except Exception as e:
+                    raise CommandError(f"LLM call failed: {e}")
+
+            enrichment.setdefault('citations', [])
+            for feature in missing_features:
+                self.stdout.write(f"  Calling LLM for feature: {feature.label}")
+                prompt = enricher.build_feature_prompt(system, feature, crawled_pages)
+                try:
+                    feature_tool = build_system_enrichment_tool([], [feature], [])
+                    result = enricher.call_llm(prompt, feature_tool, model_override, dry_run=dry_run)
+                    key = f"feature_{feature.get_sanitized_label()}"
+                    if key in result:
+                        enrichment[key] = result[key]
+                    enrichment['citations'].extend(result.get('citations', []))
+                except Exception as e:
+                    LOG.warning(f"LLM call failed for feature {feature.slug}: {e}")
+
+        # --- 6. Validate citations ---
+        self.stdout.write("Validating citations...")
+        raw_citations = enrichment.get('citations', [])
+        valid_citations = enricher.validate_citations(raw_citations, system, skip_spamcheck=options['skip_spamcheck'])
+        self.stdout.write(f"  {len(valid_citations)}/{len(raw_citations)} citations valid")
+
+        # Drop citations that are simply the system's own known URLs — those are
+        # already stored as FK fields and should not also appear as free citations.
+        known_urls = {
+            c.url
+            for field in URL_FK_FIELDS
+            if (c := getattr(current, field)) is not None
+        }
+        before = len(valid_citations)
+        valid_citations = {url: val for url, val in valid_citations.items() if url not in known_urls}
+        if len(valid_citations) < before:
+            self.stdout.write(f"  Excluded {before - len(valid_citations)} known system URL(s) from citations")
+        return enrichment, valid_citations

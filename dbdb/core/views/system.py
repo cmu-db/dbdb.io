@@ -6,7 +6,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db import transaction
-from django.db.models import OuterRef, Prefetch, Subquery
+from django.db.models import F, OuterRef, Prefetch, Subquery
 from django.forms import HiddenInput
 from django.http import HttpResponseBadRequest, HttpResponseForbidden
 from django.http.response import Http404
@@ -35,6 +35,7 @@ from dbdb.core.models import (
     CitationUrl,
     Feature,
     FeatureOption,
+    Logo,
     Organization,
     RepositoryInfo,
     System,
@@ -283,7 +284,7 @@ class SystemView(MetadataMixin, View):
             ver.system for ver in SystemVersion.objects
                                 .filter(is_current=True)
                                 .filter(compatible_with=system)
-                                .order_by("-logo")
+                                .order_by(F("logo").desc(nulls_last=True))
                                 .select_related()
         ]
 
@@ -292,7 +293,7 @@ class SystemView(MetadataMixin, View):
             ver.system for ver in SystemVersion.objects
                                 .filter(is_current=True)
                                 .filter(derived_from=system)
-                                .order_by("-logo")
+                                .order_by(F("logo").desc(nulls_last=True))
                                 .select_related()
         ]
 
@@ -301,7 +302,7 @@ class SystemView(MetadataMixin, View):
             ver.system for ver in SystemVersion.objects
                                 .filter(is_current=True)
                                 .filter(embedded=system)
-                                .order_by("-logo")
+                                .order_by(F("logo").desc(nulls_last=True))
                                 .select_related()
         ]
 
@@ -310,7 +311,7 @@ class SystemView(MetadataMixin, View):
             ver.system for ver in SystemVersion.objects
                                 .filter(is_current=True)
                                 .filter(hosted_services=system)
-                                .order_by("-logo")
+                                .order_by(F("logo").desc(nulls_last=True))
                                 .select_related()
         ]
 
@@ -619,9 +620,9 @@ class SystemEditView(LoginRequiredMixin, View):
                 try:
                     logo = system.current().logo
                 except SystemVersion.DoesNotExist:
-                    logo = ''
+                    logo = None
             else:
-                logo = system.current().logo if prev_version else ''
+                logo = system.current().logo if prev_version else None
 
             # Superuser editing a pending version can explicitly keep it pending
             # instead of publishing it. Only honoured when pending is not None.
@@ -688,12 +689,14 @@ class SystemEditView(LoginRequiredMixin, View):
             system_version_form.save_m2m()
             new_version.hosted_services.remove(system)
 
+            # Uploaded logos are deduplicated by file contents, so re-uploading an
+            # image that another system/organization already uses shares its Logo.
+            uploaded_logo = system_version_form.cleaned_data.get('logo')
             logo_cleared = bool(request.POST.get('logo-clear'))
             if logo_cleared:
                 new_version.logo = None
-                new_version.logo_color = None
-                new_version.logo_width = None
-                new_version.logo_height = None
+            elif uploaded_logo:
+                new_version.logo, _ = Logo.objects.get_or_create_from_file(uploaded_logo)
             elif logo and not new_version.logo:
                 new_version.logo = logo
 
@@ -1118,11 +1121,11 @@ def _compute_version_diff(v1, v2):
         }
 
     # --- logo ---
-    a_logo = v1.logo.name if v1.logo else ''
-    b_logo = v2.logo.name if v2.logo else ''
+    a_logo = v1.logo.image.name if v1.logo else ''
+    b_logo = v2.logo.image.name if v2.logo else ''
     diffs.append({'field': 'logo', 'label': 'Logo', 'type': 'image',
-                  'v1_url': v1.logo.url if v1.logo else '',
-                  'v2_url': v2.logo.url if v2.logo else '',
+                  'v1_url': v1.logo.image.url if v1.logo else '',
+                  'v2_url': v2.logo.image.url if v2.logo else '',
                   'changed': a_logo != b_logo})
 
     # --- description + its citations (inline) ---
@@ -1311,15 +1314,16 @@ class SystemLogosView(MetadataMixin, View):
         system = get_object_or_404(System, slug=slug)
         all_versions = (
             SystemVersion.objects
-            .filter(system=system)
-            .exclude(logo='')
+            .filter(system=system, logo__isnull=False)
+            .select_related('logo')
             .order_by('-ver')
         )
+        # One row per unique Logo (file contents), from the newest version that used it
         seen = set()
         versions = []
         for v in all_versions:
-            if v.logo.name not in seen:
-                seen.add(v.logo.name)
+            if v.logo_id not in seen:
+                seen.add(v.logo_id)
                 versions.append(v)
         self._system = system
         self._logo_versions = versions

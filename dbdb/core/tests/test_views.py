@@ -9,7 +9,9 @@ from django.test import Client, RequestFactory, TestCase, override_settings
 from django.urls import reverse
 
 # local imports
-from dbdb.core.models import Attribute, Feature, System, SystemSearchText, SystemVersion, SystemVisit
+from dbdb.core.models import (
+    Acquisition, Attribute, Feature, Organization, System, SystemSearchText, SystemVersion, SystemVisit,
+)
 from dbdb.core.utils.searchtext import generate_searchtext
 from dbdb.core.views import CounterView
 from dbdb.core.views.auth import CreateUserView, SetupUserView, SignupRequestView
@@ -216,11 +218,43 @@ class AdvancedSearchTestCase(TestCase):
         self.assertEqual(response.status_code, 200)
         return
 
+    def test_browse_with_invalid_country_code(self):
+        # 'UK' is not an ISO 3166-1 code (it is 'GB'), but such values exist in the data
+        SystemVersion.objects.filter(system__slug='sqlite', is_current=True).update(countries='UK,US')
+        response = self.client.get(reverse('browse'))
+        self.assertEqual(response.status_code, 200)
+        fg_country = next(fg for fg in response.context['filtergroups'] if fg.id == 'country')
+        labels = {c.id: c.label for c in fg_country.choices}
+        self.assertEqual(labels['UK'], 'UK')
+        self.assertEqual(labels['US'], 'United States of America')
+
+    def test_browse_acquired_year_column(self):
+        sv = SystemVersion.objects.get(system__slug='sqlite', is_current=True)
+        shaolin = Organization.objects.create(name='Shaolin Holdings', slug='shaolin-holdings')
+        wutang = Organization.objects.create(name='Wu-Tang Financial', slug='wu-tang-financial')
+        killa = Organization.objects.create(name='Killa Bees Capital', slug='killa-bees-capital')
+        Acquisition.objects.create(version=sv, organization=shaolin, year=2015)
+        Acquisition.objects.create(version=sv, organization=wutang, year=2010)
+        Acquisition.objects.create(version=sv, organization=killa, year=None)
+
+        response = self.client.get(reverse('browse') + '?cols=acquired-by,acquired-year')
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'value="acquired-year"')
+
+        row = next(r for r in response.context['results'] if r['slug'] == 'sqlite')
+        acquired_by, acquired_year = row['col_values']
+        # Both columns are ordered newest first; acquisitions without a year come last
+        self.assertEqual([o['name'] for o in acquired_by['data']],
+                         ['Shaolin Holdings', 'Wu-Tang Financial', 'Killa Bees Capital'])
+        self.assertEqual(acquired_year['data'], [2015, 2010])
+        # Sort keys: newest year by default (DESC), oldest year for ASC
+        self.assertContains(response, 'data-sort-val="2015" data-sort-val-asc="2010"')
+
     def test_inputs_quantity(self):
         feature_count = Feature.objects.count()
         attr_count = Attribute.objects.filter(sv_field__gt='').count()
-        # 9 hardcoded groups: country, compatible, embedded, derived, inspired, hosted, developer, acquired-by, supported
-        hardcoded_count = 9
+        # 10 hardcoded groups: country, compatible, embedded, derived, inspired, hosted, developer, acquired-by, supported, mascot
+        hardcoded_count = 10
         expected = feature_count + attr_count + hardcoded_count
 
         response = self.client.get(reverse('browse'))
@@ -418,6 +452,77 @@ class NegationFilterTestCase(TestCase):
                                   '!n-ary-storage-model-rowrecord']}
         response = self.client.get(reverse('browse'), data=data)
         self.assertNotContains(response, 'SQLite')
+
+    # --- Static filter negation (country, developer, ...) ---
+
+    def _make_system(self, name, countries):
+        system = System.objects.create(name=name, slug=name.lower().replace(' ', '-'))
+        SystemVersion.objects.create(system=system, is_current=True, approved=True, countries=countries,
+                                     creator=get_user_model().objects.get(username='admin'))
+        return system
+
+    def _browse(self, query):
+        response = self.client.get(reverse('browse') + '?' + query)
+        self.assertEqual(response.status_code, 200)
+        return {r['slug'] for r in response.context['results']}, response.context['title']
+
+    def _setup_countries(self):
+        SystemVersion.objects.filter(system__slug='sqlite', is_current=True).update(countries='US')
+        self._make_system('Ghostface DB', 'CN')
+        self._make_system('Raekwon DB', 'UK,US')
+        self._make_system('Method Man DB', 'DE')
+
+    def test_country_negation_excludes_country(self):
+        self._setup_countries()
+        slugs, title = self._browse('country=!US')
+        self.assertNotIn('sqlite', slugs)
+        self.assertIn('ghostface-db', slugs)
+        self.assertIn('method-man-db', slugs)
+        self.assertEqual(title, 'Databases Not from United States of America')
+
+    def test_country_negation_excludes_multi_country_system(self):
+        self._setup_countries()
+        slugs, _ = self._browse('country=!US')
+        self.assertNotIn('raekwon-db', slugs)
+
+    def test_multiple_country_negations(self):
+        self._setup_countries()
+        slugs, title = self._browse('country=!US&country=!CN')
+        self.assertEqual(slugs & {'sqlite', 'ghostface-db', 'raekwon-db', 'method-man-db'}, {'method-man-db'})
+        self.assertEqual(title, 'Databases Not from United States of America or China')
+
+    def test_lowercase_country_negation(self):
+        self._setup_countries()
+        self.assertEqual(self._browse('country=!us'), self._browse('country=!US'))
+
+    def test_positive_country_matches_multi_country_system(self):
+        self._setup_countries()
+        slugs, _ = self._browse('country=US')
+        self.assertEqual(slugs, {'sqlite', 'raekwon-db'})
+
+    def test_country_negation_is_anded_in_or_mode(self):
+        self._setup_countries()
+        self._make_system('Masta Killa DB', 'DE,US')
+        slugs, title = self._browse('country=DE&country=!US&search_op=or')
+        self.assertEqual(slugs, {'method-man-db'})
+        self.assertIn('from Germany and Not from United States of America', title)
+
+    def test_developer_negation(self):
+        org = Organization.objects.create(name='Wu-Tang Financial', slug='wu-tang-financial')
+        SystemVersion.objects.get(system__slug='sqlite', is_current=True).developer_orgs.add(org)
+        self._make_system('Ghostface DB', 'CN')
+        slugs, title = self._browse('developer=!wu-tang-financial')
+        self.assertNotIn('sqlite', slugs)
+        self.assertIn('ghostface-db', slugs)
+        self.assertEqual(title, 'Databases Not Developed By Wu-Tang Financial')
+
+    def test_attribute_negation_title(self):
+        _, title = self._browse('license=!mit')
+        self.assertEqual(title, 'Databases Not Licensed Under MIT')
+
+    def test_feature_negation_title(self):
+        _, title = self._browse('storage-model=!decomposition-storage-model-columnar')
+        self.assertTrue(title.startswith('Databases without Decomposition'), title)
 
     pass
 

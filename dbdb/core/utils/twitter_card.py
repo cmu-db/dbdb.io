@@ -1,18 +1,19 @@
 # stdlib imports
 import os
-import re
 from io import BytesIO
 
 from cairosvg import svg2png
 from django.conf import settings
 from PIL import Image, ImageDraw, ImageFont
 
+from dbdb.core.utils.logos import svg_to_png
+
 
 def create_twitter_card(obj):
     """Generate a Twitter card PNG for obj.
 
     obj must implement:
-      - obj.logo          — ThumbnailerField (may be blank)
+      - obj.logo          — Logo FK (may be None)
       - obj.get_card_name()  → str
       - obj.get_card_image() → relative path like "db/slug.png"
     """
@@ -53,19 +54,17 @@ def create_twitter_card(obj):
         text_draw.text((0, 0), display_name, font=font, fill=(26, 26, 23, 255))
 
     # SVG logo — rasterize at the panel dimensions so PIL only ever scales down
-    elif obj.logo.path.lower().endswith("svg"):
+    elif obj.logo.image.path.lower().endswith("svg"):
         panel_w = new_im.width - settings.OG_CARD_BASE_OFFSET_X - 2 * settings.OG_CARD_MARGIN
         panel_h = new_im.height - 2 * settings.OG_CARD_MARGIN
-        with open(obj.logo.path) as fd:
-            svg_content = fd.read()
-        # cairosvg chokes on attribute values of literal "null" (e.g. stroke-opacity="null")
-        svg_content = re.sub(r' [\w:-]+="null"', '', svg_content)
-        png_bytes = svg2png(bytestring=svg_content.encode(), output_width=panel_w, output_height=panel_h, unsafe=True)
+        # Logos are user uploads: render them only through svg_to_png(), never with
+        # cairosvg's unsafe=True (see read_svg() in dbdb/core/utils/logos.py)
+        png_bytes = svg_to_png(obj.logo.image.path, output_width=panel_w, output_height=panel_h)
         logo = Image.open(BytesIO(png_bytes)).convert("RGBA")
 
     # PNG logo
     else:
-        logo = Image.open(obj.logo).convert("RGBA")
+        logo = Image.open(obj.logo.image.path).convert("RGBA")
 
     if not is_text:
         max_w = new_im.width - settings.OG_CARD_BASE_OFFSET_X - 2 * settings.OG_CARD_MARGIN

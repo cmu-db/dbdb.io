@@ -7,7 +7,7 @@
     data-start-year="{{ result.start_year|default:'' }}"
     data-end-year="{{ result.end_year|default:'' }}">
     <td class="r-logo">
-        {% mono_tile result.logo result.name 'recent' %}
+        {% mono_tile result.logo_image result.name 'recent' %}
     </td>
     <td data-sort-val="{{ result.name }}">
         <a href="{% url 'system' result.slug %}" class="r-name">{{ result.name }}</a>
@@ -48,6 +48,16 @@
         <td class="r-model" data-sort-val="{% for org in col_val.data %}{% if not forloop.first %} {% endif %}{{ org.name }}{% endfor %}">
             {% for org in col_val.data %}{% if not forloop.first %}, {% endif %}{% org_link org %}{% empty %}<span class="r-dash">&mdash;</span>{% endfor %}
         </td>
+        {% elif col_val.type == 'acquisitions' %}
+        {# Items carry their year so browse.js can reorder them to match the Acquired Year sort #}
+        <td class="r-model" data-sort-val="{% for org in col_val.data %}{% if not forloop.first %} {% endif %}{{ org.name }}{% endfor %}">
+            <span class="acq-list">{% for org in col_val.data %}<span class="acq-item" data-year="{{ org.year|default_if_none:'' }}">{% org_link org %}</span>{% empty %}<span class="r-dash">&mdash;</span>{% endfor %}</span>
+        </td>
+        {% elif col_val.type == 'acquired-years' %}
+        {# Years are rendered newest first: sort key is the newest year (DESC) or the oldest (ASC) #}
+        <td class="r-year" data-sort-val="{{ col_val.data|first|default_if_none:'' }}" data-sort-val-asc="{{ col_val.data|last|default_if_none:'' }}">
+            <span class="acq-list">{% for year in col_val.data %}<span class="acq-item" data-year="{{ year }}">{{ year }}</span>{% empty %}<span class="r-dash">&mdash;</span>{% endfor %}</span>
+        </td>
         {% elif col_val.type == 'systems' %}
         <td class="r-model" data-sort-val="{% for sys in col_val.data %}{% if not forloop.first %} {% endif %}{{ sys.name }}{% endfor %}">
             {% for sys in col_val.data %}{% if not forloop.first %}, {% endif %}<a href="{% url 'system' sys.slug %}">{{ sys.name }}</a>{% empty %}<span class="r-dash">&mdash;</span>{% endfor %}
@@ -66,6 +76,19 @@
                     {{ col_val.data|urldecode }}<i class="fas fa-external-link-alt ms-1"></i>
                 {% endif %}
                 </a>
+            {% else %}
+                <span class="r-dash">&mdash;</span>
+            {% endif %}
+        </td>
+        {% elif col_val.type == 'mascot' %}
+        {# Mascot category as an icon link to all logos in that category; the specific mascot is in the tooltip #}
+        <td class="r-model" data-sort-val="{{ col_val.data.sort|default:'' }}">
+            {% if col_val.data %}
+            <a href="{% url 'browse' %}?mascot={{ col_val.data.slug|urlencode }}"
+               class="d-inline-flex align-items-center gap-1 text-nowrap"
+               title="{% if col_val.data.name %}{{ col_val.data.name|capfirst }}: {% endif %}browse databases with a {{ col_val.data.category }} logo mascot">
+                {% if col_val.data.icon %}<i class="{{ col_val.data.icon }}"></i>{% endif %}{{ col_val.data.category }}
+            </a>
             {% else %}
                 <span class="r-dash">&mdash;</span>
             {% endif %}

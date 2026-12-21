@@ -36,6 +36,7 @@ from dbdb.core.models import (
     SystemVersion,
 )
 from dbdb.core.utils.filters import FilterChoice, FilterGroup
+from dbdb.core.utils.logos import MASCOT_ATTRIBUTE_SLUG
 
 
 # Descriptor for a single displayable column in the browse results table.
@@ -60,6 +61,7 @@ _STATIC_COLUMNS = [
     ColumnDef('end-year',            'End Year',           'builtin'),
     ColumnDef('developer-orgs',      'Developer',          'builtin'),
     ColumnDef('acquired-by',         'Acquired By',        'builtin'),
+    ColumnDef('acquired-year',       'Acquired Year',      'builtin'),
     ColumnDef('country',             'Country of Origin',  'builtin'),
     ColumnDef('system-url',          'Website URL',        'builtin'),
     ColumnDef('docs-url',            'Documentation',      'builtin'),
@@ -68,6 +70,7 @@ _STATIC_COLUMNS = [
     ColumnDef('wikipedia-url',       'Wikipedia URL',      'builtin'),
     ColumnDef('twitter-handle',      'Twitter',            'builtin'),
     ColumnDef('former-names',        'Former Names',       'builtin'),
+    ColumnDef('logo-mascot',         'Logo Mascot',        'builtin'),
     ColumnDef('compatible-with',     'Compatible With',    'relationship'),
     ColumnDef('derived-from',        'Derived From',       'relationship'),
     ColumnDef('embedded',            'Embeds / Uses',      'relationship'),
@@ -113,6 +116,7 @@ _SEARCH_PARAM_TO_COL = {
     'hosted_by':   'hosted-services',
     'inspired':    'inspired-by',
     'supported':   'supported-languages',
+    'mascot':      'logo-mascot',
 }
 
 # Maps GET param → (verb_phrase, noun_label) for title generation.
@@ -128,6 +132,7 @@ _FIELD_NAME_MAP = {
     'acquired-by':    ('Acquired By',     'Acquisition'),
     'country':        ('from',            'Country'),
     'supported':      (None, 'Supported Language'),
+    'mascot':         (None, 'Logo Mascot'),
     'wikipedia_url':  (None, 'Wikipedia URL'),
     'system_url':     (None, 'Website URL'),
     'docs_url':       (None, 'Docs URL'),
@@ -148,6 +153,7 @@ _EXISTS_FILTER_MAP = {
     'developer':      ('developer_orgs__isnull',       False),
     'acquired-by':    ('acquisitions__isnull',          False),
     'supported':      ('supported_languages__isnull',   False),
+    'mascot':         ('logo__mascot_category__isnull', False),
     'compatible':     ('compatible_with__isnull',       False),
     'derived':        ('derived_from__isnull',          False),
     'embeds':         ('embedded__isnull',              False),
@@ -177,6 +183,67 @@ def _wildcard_to_iregex(pattern):
     """
     parts = pattern.split('%')
     return '^' + '.*'.join(re.escape(p) for p in parts) + '$'
+
+def _split_negations(vals):
+    """Split filter values into (positives, negations); negations have the leading '!' removed."""
+    vals = list(vals)
+    positives = [v for v in vals if not v.startswith('!')]
+    negations = [v[1:] for v in vals if v.startswith('!') and v[1:]]
+    return positives, negations
+
+def _country_q(codes):
+    """Match SystemVersions whose comma-separated `countries` contains any of *codes*.
+
+    `countries__in` only matches the whole stored string (e.g. 'US' but not
+    'US,CN'), so match each code as a list element instead.
+    """
+    alternatives = '|'.join(re.escape(c.upper()) for c in codes)
+    return Q(countries__regex=rf'(^|,)({alternatives})(,|$)')
+
+def _join_or(names):
+    """'A', 'A or B', or 'A, B, or C'."""
+    names = list(names)
+    if len(names) < 3:
+        return ' or '.join(names)
+    return f"{', '.join(names[:-1])}, or {names[-1]}"
+
+# Maps a static search GET param → ORM lookup (relative to SystemVersion) used to
+# exclude negated values ('!slug'). Country is handled separately via _country_q().
+_NEGATION_LOOKUPS = {
+    'compatible':  'compatible_with__slug',
+    'derived':     'derived_from__slug',
+    'embeds':      'embedded__slug',
+    'hosted_by':   'hosted_services__slug',
+    'inspired':    'inspired_by__slug',
+    'developer':   'developer_orgs__slug',
+    'acquired-by': 'acquisitions__organization__slug',
+    'supported':   'supported_languages__slug',
+    'mascot':      'logo__mascot_category__slug',
+}
+
+
+def _mascot_cell(row):
+    """Logo Mascot column data: the mascot's category (name, slug, icon), or None if uncategorized."""
+    mascot = row.get('col_mascot') or ''
+    category = row.get('col_mascot_cat_name') or ''
+    if not category:
+        return None
+    return {
+        # Hide the mascot when it only repeats the category (e.g. 'bird' in Bird)
+        'name': '' if mascot.casefold() == category.casefold() else mascot,
+        'category': category,
+        'slug': row.get('col_mascot_cat_slug') or '',
+        'icon': row.get('col_mascot_cat_icon') or '',
+        'sort': f'{category} {mascot}'.strip(),
+    }
+
+
+def _mascot_category_names(slugs=None):
+    """slug → name of the configured logo mascot categories (AttributeOptions)."""
+    qs = AttributeOption.objects.filter(attribute__slug=MASCOT_ATTRIBUTE_SLUG)
+    if slugs is not None:
+        qs = qs.filter(slug__in=slugs)
+    return dict(qs.order_by('name').values_list('slug', 'name'))
 
 def _is_doi_query(q: str) -> bool:
     return 'doi.org' in q.lower() or bool(_DOI_RE.search(q))
@@ -242,11 +309,25 @@ class BrowseView(MetadataMixin, View):
                 reverse('og_image_ss', kwargs={'pk': ss.pk}) + '?' + params
             )
         q = getattr(self, '_search_q', '')
-        if q:
+        mascot = self._og_mascot_category()
+        if q or mascot:
             n = getattr(self, '_num_results', 0)
-            params = urllib.parse.urlencode({'q': q, 'n': n})
-            return self.request.build_absolute_uri(reverse('og_image_search') + '?' + params)
+            params = {'q': q, 'n': n}
+            if mascot:
+                # Category icon above the text; without a text query, show the page title
+                params['mascot'] = mascot
+                if not q:
+                    params['title'] = getattr(self, '_browse_title', '')
+            return self.request.build_absolute_uri(
+                reverse('og_image_search') + '?' + urllib.parse.urlencode(params))
         return self.request.build_absolute_uri(static(settings.DBDB_SITE_OGIMAGE))
+
+    def _og_mascot_category(self):
+        """The mascot category slug when the browse filters on exactly one (not negated)."""
+        values = [v for v in self.request.GET.getlist('mascot') if v and v != '*' and not v.startswith('!')]
+        if len(values) != 1:
+            return None
+        return values[0] if _mascot_category_names(values) else None
 
     def get_meta_description(self, context=None):
         ss = getattr(self, '_saved_search', None)
@@ -314,7 +395,8 @@ class BrowseView(MetadataMixin, View):
         fg_country = FilterGroup('country', 'Country', sorted([
             FilterChoice(
                code,
-               countries_map[code], # name
+               # Fall back to the raw code for invalid values (e.g. 'UK')
+               countries_map.get(code, code), # name
             #    False
             )
             for code in map(str.upper, system_countries.keys())
@@ -412,6 +494,16 @@ class BrowseView(MetadataMixin, View):
                 [FilterChoice(opt.slug, opt.name) for opt in pl_attr.options.order_by('name')],
             ))
 
+        # Logo mascot categories (AttributeOptions of the 'logo-mascot' Attribute).
+        # Not an sv_field Attribute: the category is on Logo, not a SystemVersion M2M.
+        mascot_names = _mascot_category_names()
+        if mascot_names:
+            other_filtersgroups.append(FilterGroup(
+                'mascot',
+                'Logo Mascot',
+                [FilterChoice(slug, name) for slug, name in mascot_names.items()],
+            ))
+
         # Add one FilterGroup per Attribute that has a sv_field configured.
         # Adding a new Attribute in the admin automatically shows up here.
         for attr in Attribute.objects.filter(sv_field__gt='').prefetch_related('options').order_by('name'):
@@ -447,6 +539,24 @@ class BrowseView(MetadataMixin, View):
         return { s.slug : s for s in systems }
     ## DEF
 
+    def _negation_names(self, param, values, countries_map):
+        """Display names for negated static-filter values, in URL order (raw value if unknown)."""
+        if param == 'country':
+            return [countries_map.get(c, c) for c in values]
+        if param in ('developer', 'acquired-by'):
+            lookup = dict(Organization.objects.filter(slug__in=values).values_list('slug', 'name'))
+        elif param == 'mascot':
+            lookup = _mascot_category_names(values)
+        elif param == 'supported':
+            lookup = dict(
+                AttributeOption.objects
+                .filter(attribute__slug='programming-language', slug__in=values)
+                .values_list('slug', 'name')
+            )
+        else:
+            lookup = {slug: s.name for slug, s in self.slug_to_system(values).items()}
+        return [lookup.get(v, v) for v in values]
+
 
     def do_search(self, get_params, sqs, search_op):
         has_search = False
@@ -470,9 +580,6 @@ class BrowseView(MetadataMixin, View):
         def _is_count_val(v):
             return v.startswith('+') and v[1:].isdigit()
 
-        def _is_negation_val(v):
-            return v.startswith('!')
-
         # separate option-slug values from count (+N) / negation (!) values for feature params
         search_fg = {}
         feature_counts = {}
@@ -486,9 +593,8 @@ class BrowseView(MetadataMixin, View):
             if vals == ['*']:
                 feature_exists[fid] = k
                 continue
-            option_vals   = [v      for v in vals if not _is_count_val(v) and not _is_negation_val(v)]
-            negation_vals = [v[1:]  for v in vals if _is_negation_val(v)]
-            count_vals    = [v      for v in vals if _is_count_val(v)]
+            count_vals = [v for v in vals if _is_count_val(v)]
+            option_vals, negation_vals = _split_negations(v for v in vals if not _is_count_val(v))
             if option_vals:
                 search_fg[fid] = set(option_vals)
             if count_vals:
@@ -504,16 +610,28 @@ class BrowseView(MetadataMixin, View):
         search_end_min = get_params.get('end-min', '').strip()
         search_end_max = get_params.get('end-max', '').strip()
 
-        # define static filters
-        search_acquiredby = get_params.getlist('acquired-by')
-        search_compatible = get_params.getlist('compatible')
-        search_country = list(map(str.upper, get_params.getlist('country')))
-        search_derived = get_params.getlist('derived')
-        search_developer = get_params.getlist('developer')
-        search_supported = get_params.getlist('supported')
-        search_embeds = get_params.getlist('embeds')
-        search_hosted_by = get_params.getlist('hosted_by')
-        search_inspired = get_params.getlist('inspired')
+        # define static filters ('!value' entries are split off into static_negations)
+        static_negations = {}  # param → [values without leading '!']
+
+        def _static_param(param):
+            positives, negations = _split_negations(get_params.getlist(param))
+            if param == 'country':
+                positives = [v.upper() for v in positives]
+                negations = [v.upper() for v in negations]
+            if negations:
+                static_negations[param] = negations
+            return positives
+
+        search_acquiredby = _static_param('acquired-by')
+        search_compatible = _static_param('compatible')
+        search_country = _static_param('country')
+        search_derived = _static_param('derived')
+        search_developer = _static_param('developer')
+        search_supported = _static_param('supported')
+        search_mascot = _static_param('mascot')
+        search_embeds = _static_param('embeds')
+        search_hosted_by = _static_param('hosted_by')
+        search_inspired = _static_param('inspired')
         search_suffix = get_params.getlist('suffix')
         search_name = get_params.get('name', '').strip()[:_NAME_WILDCARD_MAX_LEN]
 
@@ -529,9 +647,8 @@ class BrowseView(MetadataMixin, View):
             if vals == ['*']:
                 attr_exists[attr.slug] = attr
                 continue
-            option_vals   = [v      for v in vals if not _is_count_val(v) and not _is_negation_val(v)]
-            negation_vals = [v[1:]  for v in vals if _is_negation_val(v)]
-            count_vals    = [v      for v in vals if _is_count_val(v)]
+            count_vals = [v for v in vals if _is_count_val(v)]
+            option_vals, negation_vals = _split_negations(v for v in vals if not _is_count_val(v))
             if option_vals:
                 attr_searches[attr.slug] = (attr, option_vals)
             if count_vals:
@@ -559,6 +676,7 @@ class BrowseView(MetadataMixin, View):
             'hosted_by': search_hosted_by,
             'inspired': search_inspired,
             'supported': search_supported,
+            'mascot': search_mascot,
             'suffix': search_suffix,
             'name': search_name,
         }
@@ -580,6 +698,8 @@ class BrowseView(MetadataMixin, View):
             search_mapping[f'feature_{fid}__not'] = neg_slugs
         for slug, (attr, neg_slugs) in attr_negations.items():
             search_mapping[f'{slug}__not'] = neg_slugs
+        for param, neg_vals in static_negations.items():
+            search_mapping[f'{param}__not'] = neg_vals
 
         if not any(search_mapping.values()) and not any(search_fg):
             return (sqs, { }, 'Browse', None)
@@ -662,9 +782,9 @@ class BrowseView(MetadataMixin, View):
         search_parts = []
         # search - country
         if search_country:
-            sqs_filters.append(Q(countries__in=search_country))
+            sqs_filters.append(_country_q(search_country))
             country_names = [(countries_map.get(c) if countries_map.get(c) else '') for c in search_country]
-            search_countries = ' or '.join(country_names) if len(country_names) < 3 else f"{', '.join(country_names[:-1])}, or {country_names[-1]}"
+            search_countries = _join_or(country_names)
             if search_countries:
                 _v, _ = _FIELD_NAME_MAP['country']
                 search_parts.append(f' {_v} ' + search_countries)
@@ -769,6 +889,15 @@ class BrowseView(MetadataMixin, View):
             joined = f' {op_str} '.join(names) if len(names) < 3 else f"{', '.join(names[:-1])}, {op_str} {names[-1]}"
             if joined:
                 search_parts.append(f'Supporting {joined}')
+
+        # search - logo mascot category (existence handled by _EXISTS_FILTER_MAP; skip '*' here)
+        value_mascot = [v for v in search_mascot if v != '*']
+        if value_mascot:
+            sqs_filters.append(Q(logo__mascot_category__slug__in=value_mascot))
+            mascot_names = _mascot_category_names(value_mascot)
+            names = [mascot_names.get(v, v) for v in value_mascot]
+            joined = f' {op_str} '.join(names) if len(names) < 3 else f"{', '.join(names[:-1])}, {op_str} {names[-1]}"
+            search_parts.append(f'with a {joined} Logo Mascot')
 
         # search - attribute options (dynamic: one block per Attribute)
         for slug, (attr, param_slugs) in attr_searches.items():
@@ -946,6 +1075,39 @@ class BrowseView(MetadataMixin, View):
             )
             sqs = sqs.exclude(id__in=excluded)
 
+        for param, neg_vals in static_negations.items():
+            current = SystemVersion.objects.filter(is_current=True)
+            if param == 'country':
+                current = current.filter(_country_q(neg_vals))
+            else:
+                current = current.filter(**{f'{_NEGATION_LOOKUPS[param]}__in': neg_vals})
+            sqs = sqs.exclude(id__in=current.values('id'))
+
+        # Negation title parts — always joined with 'and' since negations are always AND'd
+        negation_parts = []
+        for param, neg_vals in static_negations.items():
+            names = _join_or(self._negation_names(param, neg_vals, countries_map))
+            if param == 'supported':
+                negation_parts.append(f'Not Supporting {names}')
+            elif param == 'mascot':
+                negation_parts.append(f'without a {names} Logo Mascot')
+            else:
+                verb, _ = _FIELD_NAME_MAP[param]
+                negation_parts.append(f'Not {verb} {names}')
+        for slug, (attr, neg_slugs) in attr_negations.items():
+            opt_names = dict(
+                AttributeOption.objects.filter(attribute=attr, slug__in=neg_slugs).values_list('slug', 'name')
+            )
+            names = _join_or(opt_names.get(s, s) for s in neg_slugs)
+            if attr.search_text:
+                negation_parts.append('Not ' + attr.search_text.format(names=names))
+            else:
+                negation_parts.append(f'without {names} {attr.name}')
+        for fid, neg_slugs in feature_negations.items():
+            names = _join_or(featureoptions_name_map.get((fid, s), s) for s in sorted(neg_slugs))
+            feature = reverse_features_map[fid].replace('-', ' ').title()
+            negation_parts.append(f'without {names} {feature}')
+
         # Existence title parts
         for param, (lookup, val) in _EXISTS_FILTER_MAP.items():
             if get_params.get(param) == '*':
@@ -975,8 +1137,13 @@ class BrowseView(MetadataMixin, View):
             query_parts.append(' with ' + f' {op_str} '.join(feature_parts))
 
         title += f' {op_str} '.join(query_parts)
+        if negation_parts:
+            if query_parts:
+                title += ' and '
+            title += ' and '.join(negation_parts)
 
-        if title == 'Databases ':
+        title = ' '.join(title.split())
+        if title == 'Databases':
             title = f"Databases matching '{search_q}'" if search_q else 'Browse'
         if len(title) > 60:
             title = title[:60] + '...'
@@ -1057,6 +1224,7 @@ class BrowseView(MetadataMixin, View):
         results = results.annotate(
             name=F('system__name'),
             slug=F('system__slug'),
+            logo_image=F('logo__image'),
             system_tags=JSONBAgg(JSONObject(name=F('tags__name'), slug=F('tags__slug'), icon=F('tags__icon')), filter=Q(tags__isnull=False), distinct=True)
         )
 
@@ -1081,10 +1249,18 @@ class BrowseView(MetadataMixin, View):
                 distinct=True,
             ))
 
-        # Acquired-by column annotation (inline)
-        if 'acquired-by' in active_col_ids:
-            results = results.annotate(col_acquired_by=JSONBAgg(
-                JSONObject(name=F('acquisitions__organization__name'), slug=F('acquisitions__organization__slug'), org_type=F('acquisitions__organization__org_type')),
+        # Acquisitions annotation shared by the acquired-by and acquired-year columns.
+        # No SQL ordering: DISTINCT (needed because of the other M2M joins) only allows
+        # ORDER BY on the aggregated expression, so rows are sorted by year in Python below.
+        has_acquisition_cols = 'acquired-by' in active_col_ids or 'acquired-year' in active_col_ids
+        if has_acquisition_cols:
+            results = results.annotate(col_acquisitions=JSONBAgg(
+                JSONObject(
+                    name=F('acquisitions__organization__name'),
+                    slug=F('acquisitions__organization__slug'),
+                    org_type=F('acquisitions__organization__org_type'),
+                    year=F('acquisitions__year'),
+                ),
                 filter=Q(acquisitions__isnull=False),
                 distinct=True,
             ))
@@ -1113,13 +1289,13 @@ class BrowseView(MetadataMixin, View):
                 key = 'col_' + col_id.replace('-', '_')
                 results = results.annotate(**{key: F(fk_path)})
 
-        value_fields = ['id', 'name', 'slug', 'logo', 'logo_color', 'start_year', 'end_year', 'system_tags', 'created']
+        value_fields = ['id', 'name', 'slug', 'logo_image', 'start_year', 'end_year', 'system_tags', 'created']
         for col in attr_cols:
             value_fields.append('col_' + col.col_id.replace('-', '_'))
         if 'developer-orgs' in active_col_ids:
             value_fields.append('col_developer_orgs')
-        if 'acquired-by' in active_col_ids:
-            value_fields.append('col_acquired_by')
+        if has_acquisition_cols:
+            value_fields.append('col_acquisitions')
         if 'supported-languages' in active_col_ids:
             value_fields.append('col_supported_languages')
         if 'country' in active_col_ids:
@@ -1132,6 +1308,14 @@ class BrowseView(MetadataMixin, View):
                 value_fields.append('col_' + col_id.replace('-', '_'))
         if 'former-names' in active_col_ids:
             value_fields.append('former_names')
+        if 'logo-mascot' in active_col_ids:
+            results = results.annotate(
+                col_mascot=F('logo__mascot'),
+                col_mascot_cat_slug=F('logo__mascot_category__slug'),
+                col_mascot_cat_name=F('logo__mascot_category__name'),
+                col_mascot_cat_icon=F('logo__mascot_category__icon'),
+            )
+            value_fields += ['col_mascot', 'col_mascot_cat_slug', 'col_mascot_cat_name', 'col_mascot_cat_icon']
 
         limit_param = get_params.get('limit', '').strip()
         limit = int(limit_param) if limit_param.isdigit() and int(limit_param) > 0 else None
@@ -1204,8 +1388,16 @@ class BrowseView(MetadataMixin, View):
                     col_values.append({'type': 'attr_opts', 'data': r.get(key) or []})
                 elif col.col_id == 'developer-orgs':
                     col_values.append({'type': 'orgs', 'data': r.get('col_developer_orgs') or []})
-                elif col.col_id == 'acquired-by':
-                    col_values.append({'type': 'orgs', 'data': r.get('col_acquired_by') or []})
+                elif col.col_id in ('acquired-by', 'acquired-year'):
+                    # Most recent first (unknown years last) so both columns list acquisitions in
+                    # the same order. browse.js flips the in-cell order when sorting ascending.
+                    acqs = sorted(r.get('col_acquisitions') or [],
+                                  key=lambda a: (a['year'] is None, -(a['year'] or 0), a['name']))
+                    if col.col_id == 'acquired-by':
+                        col_values.append({'type': 'acquisitions', 'data': acqs})
+                    else:
+                        years = list(dict.fromkeys(a['year'] for a in acqs if a['year']))
+                        col_values.append({'type': 'acquired-years', 'data': years})
                 elif col.col_id == 'supported-languages':
                     col_values.append({'type': 'attr_opts', 'data': r.get('col_supported_languages') or []})
                 elif col.col_type == 'relationship':
@@ -1227,6 +1419,8 @@ class BrowseView(MetadataMixin, View):
                 elif col.col_id == 'former-names':
                     names = r.get('former_names') or []
                     col_values.append({'type': 'former-names', 'data': ', '.join(names)})
+                elif col.col_id == 'logo-mascot':
+                    col_values.append({'type': 'mascot', 'data': _mascot_cell(r)})
             r['col_values'] = col_values
 
         has_results = len(results) > 0

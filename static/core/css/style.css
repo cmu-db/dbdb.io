@@ -150,9 +150,6 @@ tr.browse-row:hover { background-color: var(--browse-hover-color); }
 .choices__list--dropdown { z-index: 1001 !important; }
 .noUi-target             { z-index: 999 !important; }
 
-/* Negation filter items (value starts with !) get accent background */
-.choices__item[data-value^="!"] { background-color: var(--accent) !important; }
-
 /* Badges */
 .badge:hover { text-decoration: none; }
 
@@ -961,6 +958,11 @@ form.main-search { display: block; padding: 0; }
   opacity: .65;
 }
 .choices__list--multiple .choices__item .choices__button:hover { opacity: 1; }
+/* Negated filter chips (value starts with '!'): accent background, white text */
+.choices__list--multiple .choices__item[data-value^="!"] {
+  background: var(--accent) !important;
+  color: #fff !important;
+}
 
 /* column checklist */
 .grp-h {
@@ -1003,6 +1005,8 @@ table.rtable tbody tr:hover .r-name { color: var(--accent); }
 .r-country { font-family: var(--mono); font-size: .74rem; color: var(--ink-soft); white-space: nowrap; }
 .r-model, .r-query { font-family: var(--sans); font-size: .86rem; color: var(--ink-soft); }
 .r-dash { color: var(--muted); }
+/* Comma-separate acquisition items; browse.js reorders them, so the separator can't be literal text */
+.acq-item + .acq-item::before { content: ", "; }
 .tag-cell { width: 1%; }
 /*.tag-stack { display: flex; flex-wrap: wrap; gap: .35rem; }*/
 .tag-stack .tag-badge { font-size: 0.5rem !important; }
@@ -1621,3 +1625,4 @@ div.systems-extra { margin-top: 20px; }
 .logo-ver-tile .mono-tile { width: 5rem; height: 5rem; font-size: 1.2rem; }
 .logo-ver-ext { font-family: var(--mono); font-size: .8rem; color: var(--ink-soft); text-transform: uppercase; }
 .logo-ver-dim { font-family: var(--mono); font-size: .8rem; color: var(--ink-soft); }
+.logo-ver-hash { font-family: var(--mono); font-size: .8rem; color: var(--ink-soft); }

@@ -50,7 +50,7 @@ class Command(DbdbBaseCommand):
 
         for ver in versions:
             card_img = os.path.join(settings.OG_CARD_ROOT, ver.get_card_image())
-            logo_img = os.path.join(settings.MEDIA_ROOT, ver.logo.name) if ver.logo else None
+            logo_img = os.path.join(settings.MEDIA_ROOT, ver.logo.image.name) if ver.logo else None
 
             if not force:
                 if os.path.exists(card_img) and logo_img and os.path.exists(logo_img):
@@ -67,7 +67,7 @@ class Command(DbdbBaseCommand):
             LOG.info("%s -> %s", ver.get_card_name(), card_img)
 
     def _process_orgs(self, name_filter, force, skip_errors):
-        orgs = Organization.objects.exclude(logo='').exclude(logo__isnull=True)
+        orgs = Organization.objects.filter(logo__isnull=False).select_related('logo')
         if name_filter:
             if name_filter.isdigit():
                 orgs = orgs.filter(id=int(name_filter))
@@ -79,7 +79,7 @@ class Command(DbdbBaseCommand):
 
         for org in orgs:
             card_img = os.path.join(settings.OG_CARD_ROOT, org.get_card_image())
-            logo_img = os.path.join(settings.MEDIA_ROOT, org.logo.name)
+            logo_img = os.path.join(settings.MEDIA_ROOT, org.logo.image.name)
 
             if not force:
                 if os.path.exists(card_img) and os.path.exists(logo_img):
