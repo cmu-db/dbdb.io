@@ -1321,7 +1321,7 @@ class SystemLogosView(MetadataMixin, View):
         all_versions = (
             SystemVersion.objects
             .filter(system=system, logo__isnull=False)
-            .select_related('logo')
+            .select_related('logo', 'logo__mascot_category')
             .order_by('-ver')
         )
         # One row per unique Logo (file contents), from the newest version that used it

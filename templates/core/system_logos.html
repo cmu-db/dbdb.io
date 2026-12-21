@@ -22,12 +22,14 @@
                 <th>Revision</th>
                 <th class="d-none d-lg-table-cell">Format</th>
                 <th class="d-none d-lg-table-cell">Colors</th>
+                <th class="d-none d-lg-table-cell">Mascot</th>
                 <th class="d-none d-lg-table-cell">Hash</th>
                 <th class="text-end">File Download</th>
             </tr>
         </thead>
-        <tbody>
+        {# One tbody per version: on phones the colors and mascot move to a second row spanning the logo, revision and download columns #}
             {% for version in versions %}
+        <tbody class="logo-ver-group">
                 {% partialdef dimensions %}
                     <span class="logo-ver-ext">{{ version.logo.ext }}</span>
                     {% if version.logo.width and version.logo.height %}
@@ -44,10 +46,22 @@
                     <span class="text-muted">&mdash;</span>
                     {% endfor %}
                 {% endpartialdef %}
+                {% partialdef mascot %}
+                    {# Same format as the Logo Mascot fact in system_view.html #}
+                    {% with cat=version.logo.mascot_category mascot=version.logo.mascot %}
+                    {% if cat %}
+                    <span class="text-nowrap">{% if mascot and mascot|lower != cat.name|lower %}{{ mascot|title }} <span class="text-body-secondary mx-1">&middot;</span> {% endif %}{% browse_link "mascot" cat.slug "With a "|add:cat.name|add:" Logo Mascot" cat.name|title cat.icon %}</span>
+                    {% elif mascot %}
+                    {{ mascot|title }}
+                    {% else %}
+                    <span class="text-muted">&mdash;</span>
+                    {% endif %}
+                    {% endwith %}
+                {% endpartialdef %}
                 {% partialdef hash %}
                     <code class="logo-ver-hash" title="SHA-256: {{ version.logo.hash }}">{{ version.logo.hash|slice:":12" }}</code>
                 {% endpartialdef %}
-            <tr>
+            <tr class="logo-ver-main">
                 <td class="logo-ver-num"></td>
                 <td class="r-logo">
                     <div class="logo-ver-tile">
@@ -64,14 +78,14 @@
                     {% partial color %}
                 </td>
                 <td class="d-none d-lg-table-cell">
+                    {% partial mascot %}
+                </td>
+                <td class="d-none d-lg-table-cell">
                     {% partial hash %}
                 </td>
                 <td class="text-end">
                     <div class="d-sm-block d-lg-none">
                         {% partial dimensions %}
-                    </div>
-                    <div class="d-sm-block d-lg-none">
-                        {% partial color %}
                     </div>
                     <div class="d-sm-block d-lg-none">
                         {% partial hash %}
@@ -81,12 +95,22 @@
                     </a>
                 </td>
             </tr>
-            {% empty %}
-            <tr>
-                <td colspan="7" class="text-muted text-center">No logo versions found.</td>
+            <tr class="logo-ver-detail d-lg-none">
+                <td></td>
+                <td colspan="3" class="pt-0">
+                    <div>{% partial color %}</div>
+                    {# The mascot always gets its own line below the colors #}
+                    <div class="mt-1">{% partial mascot %}</div>
+                </td>
             </tr>
-            {% endfor %}
         </tbody>
+            {% empty %}
+        <tbody>
+            <tr>
+                <td colspan="8" class="text-muted text-center">No logo versions found.</td>
+            </tr>
+        </tbody>
+            {% endfor %}
     </table>
 </div>
 
