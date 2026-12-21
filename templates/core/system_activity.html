@@ -30,7 +30,7 @@
             <table class="rtable">
                 <thead>
                     <tr>
-                        <th>Week of</th>
+                        <th><span class="visually-hidden">Week of</span></th>
                         <th class="text-end">Commits</th>
                         <th class="text-end">Authors</th>
                         <th class="text-end">PRs Merged</th>
@@ -62,19 +62,18 @@
     <div class="col-lg-3 order-1 order-lg-2">
         <div class="factbox">
             <dl>
+                <div class="fact"><dt>Source Code</dt><dd>{% citation_factbox_link version.sourcerepo_url kind="source" target="_src_"|add:system.slug %}</dd></div>
                 {% if repo_info.activity_level is not None %}
                 <div class="fact"><dt>Activity Level</dt><dd>
                     {% activity_level repo_info title=level_title %}
                     {% if repo_info.activity_percentile is not None %}<span class="d-block small text-muted">{{ repo_info.activity_percentile|ordinal }} percentile</span>{% endif %}
                 </dd></div>
                 {% endif %}
-                <div class="fact"><dt>Source Code</dt><dd>{% citation_factbox_link version.sourcerepo_url kind="source" target="_src_"|add:system.slug %}</dd></div>
                 {% if repo_info.commits_last_90d is not None %}
                 <div class="fact"><dt>Commits</dt><dd>
                     {{ repo_info.commits_last_90d|intcomma }} in the last 90 days
                     <span class="d-block">{{ repo_info.commits_last_year|intcomma }} in the last year</span>
                 </dd></div>
-                <div class="fact"><dt>Authors</dt><dd>{{ repo_info.authors_last_year|intcomma }} in the last year</dd></div>
                 {% endif %}
                 {% if has_activity %}
                 <div class="fact"><dt>Busiest Week</dt><dd>{{ busiest.commits|intcomma }} commit{{ busiest.commits|pluralize }}, week of <time datetime="{{ busiest.week|date:"Y-m-d" }}">{{ busiest.week|date:"M j, Y" }}</time></dd></div>
@@ -85,6 +84,11 @@
                 {% elif snapshot.last_commit_timestamp %}
                 <div class="fact"><dt>Latest Commit</dt><dd><time datetime="{{ snapshot.last_commit_timestamp|date:"c" }}">{{ snapshot.last_commit_timestamp|date:"M j, Y" }}</time></dd></div>
                 {% endif %}
+                {% endif %}
+                {% if repo_info.authors_last_year is not None %}
+                <div class="fact"><dt>Authors</dt><dd>{{ repo_info.authors_last_year|intcomma }} in the last year</dd></div>
+                {% endif %}
+                {% if snapshot %}
                 {% if snapshot.star_count is not None %}<div class="fact"><dt>Stars</dt><dd>{{ snapshot.star_count|intcomma }}</dd></div>{% endif %}
                 {% if snapshot.fork_count is not None %}<div class="fact"><dt>Forks</dt><dd>{{ snapshot.fork_count|intcomma }}</dd></div>{% endif %}
                 {% if snapshot.open_pr_count is not None %}<div class="fact"><dt>Open Pull Requests</dt><dd>{{ snapshot.open_pr_count|intcomma }}</dd></div>{% endif %}
