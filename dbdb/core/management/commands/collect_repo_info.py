@@ -11,7 +11,8 @@ from django.utils import timezone
 from django.contrib.auth import get_user_model
 
 from dbdb.core.models import AttributeOption, RepositoryInfo, RepositorySnapshot, SystemVersion, SystemVersionCodingAgent
-from dbdb.core.utils.repository import check_abandoned, check_resurrection, fetch_snapshot_data, scan_coding_agents
+from dbdb.core.utils.repositories import activity
+from dbdb.core.utils.repository import check_abandoned, check_resurrection, fetch_snapshot_data, get_collector, scan_coding_agents
 from dbdb.core.utils.versions import clone_system_version, finalize_new_version
 
 _FAILED_DISABLE_THRESHOLD = 3
@@ -69,9 +70,54 @@ class Command(DbdbBaseCommand):
         parser.add_argument(
             '--since', type=str, default=None, metavar='YYYY-MM-DD',
             help='Used with --find-first-agent: do not traverse commits older than this date.')
+        parser.add_argument(
+            '--activity', action='store_true',
+            help='Also collect weekly commit activity from each repo\'s default branch, then '
+                 're-rank every repo\'s activity level (High/Medium/Low/Inactive).')
+        parser.add_argument(
+            '--activity-backfill', type=int, default=None, metavar='WEEKS',
+            help='Weeks of history to read on a repo\'s first --activity run '
+                 '(default: settings.GIT_ACTIVITY_BACKFILL_WEEKS).')
+        parser.add_argument(
+            '--classify-only', action='store_true',
+            help='Only re-rank activity levels from the stored weekly activity (no git, no API). '
+                 'Run this after changing the GIT_ACTIVITY_* settings.')
         return
 
+    def _classify(self):
+        """Re-rank every repo's activity level and print how many landed in each."""
+        tally = activity.classify_all()
+        Level = RepositoryInfo.ActivityLevel
+        parts = [f"{Level(level).label}={tally.get(level, 0)}" for level in reversed(Level.values)]
+        parts.append(f"unclassified={tally.get(None, 0)}")
+        self.stdout.write(self.style.SUCCESS("Activity levels: " + "  ".join(parts)))
+
+    def _collect_activity(self, citation, repo_info, snapshot, *, pull, backfill):
+        """Read weekly commit activity for one repo from its local clone."""
+        collector = get_collector(citation)
+        collector.clone_url(citation.url, pull=pull)
+        branch = (snapshot.branch_default_name if snapshot else '') or None
+        result = activity.collect_activity(repo_info, collector._repo, branch, backfill_weeks=backfill)
+        self.stdout.write(
+            f"  activity: {'full' if result.full else 'incremental'} weeks={result.weeks_written}  "
+            f"commits_90d={result.commits_last_90d}  commits_1y={result.commits_last_year}  "
+            f"authors_1y={result.authors_last_year}  bots_skipped={result.bots}  "
+            f"branch={repo_info.activity_branch}"
+        )
+
     def handle(self, *args, **options):
+
+        if options['classify_only']:
+            self._classify()
+            return
+
+        do_activity = options['activity']
+        if do_activity:
+            problems = activity.settings_problems()
+            if problems:
+                for problem in problems:
+                    self.stderr.write(f"Invalid setting: {problem}")
+                return
 
         versions = (
             SystemVersion.objects
@@ -342,6 +388,17 @@ class Command(DbdbBaseCommand):
                     self.stderr.write(f"  WARNING — coding agent scan failed: {exc}")
                     LOG.warning("Coding agent scan failed for %s: %s", citation.url, exc)
 
+            if do_activity:
+                try:
+                    # Fetch unless the coding-agent scan above already did, or this
+                    # is a --no-collect run (read the clones as they are)
+                    self._collect_activity(citation, repo_info, snapshot,
+                                           pull=no_agents and not no_collect,
+                                           backfill=options['activity_backfill'])
+                except Exception as exc:
+                    self.stderr.write(f"  WARNING — activity collection failed: {exc}")
+                    LOG.warning("Activity collection failed for %s: %s", citation.url, exc)
+
             if limit is not None and ok >= limit:
                 self.stdout.write(f"Limit of {limit} reached, stopping.")
                 break
@@ -350,6 +407,8 @@ class Command(DbdbBaseCommand):
             self.stdout.write(
                 self.style.SUCCESS(f"\nDone: {ok} updated, {skipped} skipped, {err} errors")
             )
+            if do_activity:
+                self._classify()
         if do_resurrection:
             self.stdout.write(
                 self.style.SUCCESS(

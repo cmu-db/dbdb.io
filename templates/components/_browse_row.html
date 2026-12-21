@@ -1,5 +1,6 @@
 {% load logos %}
 {% load links %}
+{% load activity %}
 
 <tr class="browse-row"
     data-href="{% url 'system' result.slug %}"
@@ -76,6 +77,16 @@
                     {{ col_val.data|urldecode }}<i class="fas fa-external-link-alt ms-1"></i>
                 {% endif %}
                 </a>
+            {% else %}
+                <span class="r-dash">&mdash;</span>
+            {% endif %}
+        </td>
+        {% elif col_val.type == 'activity' %}
+        {# Git activity level, linking to all systems at that level; the percentile is in the tooltip #}
+        <td class="r-model" data-sort-val="{% if col_val.data %}{{ col_val.data.sort }}{% endif %}">
+            {% if col_val.data %}
+                {% url 'browse' as browse_url %}
+                {% activity_level col_val.data.repo_info title=col_val.data.title url=browse_url|add:"?activity="|add:col_val.data.slug %}
             {% else %}
                 <span class="r-dash">&mdash;</span>
             {% endif %}

@@ -1040,6 +1040,13 @@ class FlatPageMeta(models.Model):
 # RepositoryInfo
 # ==============================================
 class RepositoryInfo(models.Model):
+    class ActivityLevel(models.IntegerChoices):
+        # Ordered so that sorting by value sorts by how active a repo is.
+        INACTIVE = 0, "Inactive"
+        LOW      = 1, "Low"
+        MEDIUM   = 2, "Medium"
+        HIGH     = 3, "High"
+
     sourcerepo_url = models.OneToOneField(
         'CitationUrl', models.CASCADE,
         related_name='repository_info',
@@ -1058,12 +1065,78 @@ class RepositoryInfo(models.Model):
         default=True,
         help_text="Whether this repository should be scanned for new snapshots")
 
+    # Git activity (collect_repo_info --activity); see dbdb/core/utils/repositories/activity.py
+    activity_updated = models.DateTimeField(
+        blank=True, null=True,
+        help_text="Timestamp of the last time weekly git activity was collected")
+    activity_branch = models.CharField(
+        max_length=255, blank=True,
+        help_text="Branch the weekly git activity was collected from")
+    commits_last_90d = models.PositiveIntegerField(
+        blank=True, null=True,
+        help_text="Commits on the default branch in the last 90 days (bots excluded)")
+    commits_last_year = models.PositiveIntegerField(
+        blank=True, null=True,
+        help_text="Commits on the default branch in the last 365 days (bots excluded)")
+    authors_last_year = models.PositiveIntegerField(
+        blank=True, null=True,
+        help_text="Distinct commit author emails in the last 365 days (bots excluded)")
+    activity_score = models.FloatField(
+        blank=True, null=True,
+        help_text="Recency-weighted commits scaled by authors; ranks repos against each other")
+    activity_percentile = models.PositiveSmallIntegerField(
+        blank=True, null=True,
+        help_text="Percentile (0-100) of activity_score among all classified repositories")
+    activity_level = models.PositiveSmallIntegerField(
+        choices=ActivityLevel.choices,
+        blank=True, null=True,
+        help_text="Activity classification derived from the percentile (None when unclassified)")
+
     class Meta:
         verbose_name = "Repository Info"
         verbose_name_plural = "Repository Infos"
 
     def __str__(self):
         return f"RepositoryInfo({self.sourcerepo_url.url})"
+
+    @property
+    def activity_level_slug(self) -> str:
+        """'high', 'medium', 'low', 'inactive', or '' when unclassified."""
+        if self.activity_level is None:
+            return ''
+        return self.ActivityLevel(self.activity_level).name.lower()
+
+
+# ==============================================
+# RepositoryActivity
+# ==============================================
+class RepositoryActivity(models.Model):
+    """Commits and distinct authors on a repo's default branch for one week.
+
+    Weeks start on Sunday (UTC); *week* is that Sunday's date. Weeks without
+    commits are not stored.
+    """
+    repo = models.ForeignKey(
+        'RepositoryInfo', models.CASCADE,
+        related_name='activity')
+    week = models.DateField(help_text="The Sunday (UTC) that starts the week")
+    commits = models.PositiveIntegerField(default=0)
+    authors = models.PositiveIntegerField(
+        default=0,
+        help_text="Distinct commit author emails in this week")
+    # Recent weeks are deleted and re-inserted on every run, so this is when the row was last written
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Repository Activity"
+        verbose_name_plural = "Repository Activity"
+        ordering = ('repo', 'week')
+        constraints = [
+            models.UniqueConstraint(fields=['repo', 'week'], name='unique_repository_activity_week'),
+        ]
+
+    def __str__(self):
+        return f"RepositoryActivity({self.repo_id}, {self.week}: {self.commits})"
 
 
 # ==============================================
@@ -1183,6 +1256,7 @@ __all__ = (
     'FlatPageMeta',
     'Logo',
     'Organization',
+    'RepositoryActivity',
     'RepositoryInfo',
     'RepositorySnapshot',
     'SavedSearch',

@@ -190,6 +190,12 @@ STATIC_URL = '/static/'
 
 FONTAWESOME_CSS_URL = '//use.fontawesome.com/releases/v7.2.0/css/all.css'
 
+# Chart.js: the site's one charting library. Only pages that render a chart
+# load it (see templates/components/_chart_scripts.html). Update the integrity
+# hash with the URL: curl -s $URL | openssl dgst -sha384 -binary | openssl base64 -A
+CHARTJS_URL       = 'https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js'
+CHARTJS_INTEGRITY = 'sha384-15+MaZPOQzB6LgzespevqKOM2SRE6r5627BhWsFOtm0OQQS0adbw35Gsmt3mxPVE'
+
 # Custom OG Meta-data Cards
 OG_CARD_ROOT           = os.path.join(MEDIA_ROOT, 'cards')
 OG_CARD_URL            = MEDIA_URL + "cards/"
@@ -269,6 +275,25 @@ GITHUB_API_TOKEN   = env('GITHUB_API_TOKEN',   default='')
 GITLAB_API_TOKEN   = env('GITLAB_API_TOKEN',   default='')
 CODEBERG_API_TOKEN = env('CODEBERG_API_TOKEN', default='')
 REPOSITORY_INACTIVITY_DAYS = 365 # 1 year seems to be enough
+
+# Git activity classification (High / Medium / Low / Inactive), computed by
+# `collect_repo_info --activity` from weekly commit counts on each repo's
+# default branch. Every value can be overridden in .env. Levels are stored, so
+# a change only shows up after re-ranking: ./manage.py collect_repo_info --classify-only
+# Score = (sum of weekly commits x 0.5^(weeks_ago / HALF_LIFE)) x authors^AUTHOR_EXPONENT,
+# then each repo's percentile among all classified repos picks its level.
+GIT_ACTIVITY_BACKFILL_WEEKS    = env.int('GIT_ACTIVITY_BACKFILL_WEEKS', default=104)     # history pulled on a repo's first run
+GIT_ACTIVITY_WINDOW_WEEKS      = env.int('GIT_ACTIVITY_WINDOW_WEEKS', default=52)        # weeks counted in the score
+GIT_ACTIVITY_HALF_LIFE_WEEKS   = env.float('GIT_ACTIVITY_HALF_LIFE_WEEKS', default=13)   # recency decay
+GIT_ACTIVITY_AUTHOR_EXPONENT   = env.float('GIT_ACTIVITY_AUTHOR_EXPONENT', default=0.5)  # 0.5 = sqrt(authors); 0 = ignore authors
+GIT_ACTIVITY_INACTIVE_WEEKS    = env.int('GIT_ACTIVITY_INACTIVE_WEEKS', default=26)      # no commits this long => Inactive
+GIT_ACTIVITY_HIGH_PERCENTILE   = env.int('GIT_ACTIVITY_HIGH_PERCENTILE', default=75)     # >= this => High
+GIT_ACTIVITY_MEDIUM_PERCENTILE = env.int('GIT_ACTIVITY_MEDIUM_PERCENTILE', default=40)   # >= this => Medium, else Low
+GIT_ACTIVITY_MIN_REPOS         = env.int('GIT_ACTIVITY_MIN_REPOS', default=20)           # fewer repos => no levels at all
+# Commit authors left out of activity (case-insensitive substring of name or
+# email), in addition to anything containing "[bot]".
+GIT_ACTIVITY_BOT_AUTHORS       = env.list('GIT_ACTIVITY_BOT_AUTHORS',
+                                          default=['dependabot', 'renovate', 'github-actions'])
 
 CRAWLER_USER_AGENT = env('CRAWLER_USER_AGENT', default='dbdb.io/1.0')
 

@@ -1,0 +1,104 @@
+{% extends 'base.html' %}
+{% load humanize %}
+{% load page_title %}
+{% load links %}
+{% load citations %}
+{% load activity %}
+
+{% block content %}
+{% page_title %}
+{% ptitle_kicker %}<a href="{% url 'system' system.slug %}">Database Entry</a>{% endptitle_kicker %}
+{% ptitle_title %}{{ system.name }}: Git Activity{% endptitle_title %}
+{% ptitle_sub %}Weekly commits on the default branch{% if repo_info.activity_branch %} (<code>{{ repo_info.activity_branch }}</code>){% endif %} of the {% system_link system %} source code repository{% endptitle_sub %}
+{% endpage_title %}
+
+<div class="row g-4 mt-1">
+    <div class="col-lg-9 order-2 order-lg-1">
+        {% if has_activity %}
+        <div class="d-flex justify-content-end gap-2 mb-3" role="group" aria-label="Time range">
+            {% for key, label in ranges %}
+            <a href="?range={{ key }}" class="btn {% if key == range %}btn-solid{% else %}btn-edit{% endif %}"{% if key == range %} aria-current="true"{% endif %}>{{ label }}</a>
+            {% endfor %}
+        </div>
+
+        {% for chart in charts %}
+            {% include "components/_chart.html" with chart=chart %}
+        {% endfor %}
+
+        <h2 class="dbdb-chart-title mt-4 mb-2">Recent Weeks</h2>
+        <div class="table-responsive">
+            <table class="rtable">
+                <thead>
+                    <tr>
+                        <th>Week of</th>
+                        <th class="text-end">Commits</th>
+                        <th class="text-end">Authors</th>
+                        <th class="text-end">PRs Merged</th>
+                        <th class="text-end">Issues Closed</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in recent %}
+                    <tr>
+                        <td><time datetime="{{ row.week|date:"Y-m-d" }}">{{ row.week|date:"D M j, Y" }}</time></td>
+                        <td class="text-end">{{ row.commits|intcomma }}</td>
+                        <td class="text-end">{{ row.authors|intcomma }}</td>
+                        <td class="text-end">{% if row.prs is None %}<span class="r-dash">&mdash;</span>{% else %}{{ row.prs|floatformat:"-1" }}{% endif %}</td>
+                        <td class="text-end">{% if row.issues is None %}<span class="r-dash">&mdash;</span>{% else %}{{ row.issues|floatformat:"-1" }}{% endif %}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <p class="small text-muted mt-2">
+            Merge commits and bot accounts are not counted. Pull requests and issues are estimated from
+            the changes between weekly repository snapshots, spread evenly across the weeks in between.
+        </p>
+        {% else %}
+        <p class="text-muted">No activity collected yet.</p>
+        {% endif %}
+    </div>
+
+    <div class="col-lg-3 order-1 order-lg-2">
+        <div class="factbox">
+            <dl>
+                {% if repo_info.activity_level is not None %}
+                <div class="fact"><dt>Activity Level</dt><dd>
+                    {% activity_level repo_info title=level_title %}
+                    {% if repo_info.activity_percentile is not None %}<span class="d-block small text-muted">{{ repo_info.activity_percentile|ordinal }} percentile</span>{% endif %}
+                </dd></div>
+                {% endif %}
+                <div class="fact"><dt>Source Code</dt><dd>{% citation_factbox_link version.sourcerepo_url kind="source" target="_src_"|add:system.slug %}</dd></div>
+                {% if repo_info.commits_last_90d is not None %}
+                <div class="fact"><dt>Commits</dt><dd>
+                    {{ repo_info.commits_last_90d|intcomma }} in the last 90 days
+                    <span class="d-block">{{ repo_info.commits_last_year|intcomma }} in the last year</span>
+                </dd></div>
+                <div class="fact"><dt>Authors</dt><dd>{{ repo_info.authors_last_year|intcomma }} in the last year</dd></div>
+                {% endif %}
+                {% if has_activity %}
+                <div class="fact"><dt>Busiest Week</dt><dd>{{ busiest.commits|intcomma }} commit{{ busiest.commits|pluralize }}, week of <time datetime="{{ busiest.week|date:"Y-m-d" }}">{{ busiest.week|date:"M j, Y" }}</time></dd></div>
+                {% endif %}
+                {% if snapshot %}
+                {% if snapshot.archival_timestamp %}
+                <div class="fact"><dt>Archived</dt><dd><time datetime="{{ snapshot.archival_timestamp|date:"c" }}">{{ snapshot.archival_timestamp|date:"M j, Y" }}</time></dd></div>
+                {% elif snapshot.last_commit_timestamp %}
+                <div class="fact"><dt>Last Commit</dt><dd><time datetime="{{ snapshot.last_commit_timestamp|date:"c" }}">{{ snapshot.last_commit_timestamp|date:"M j, Y" }}</time></dd></div>
+                {% endif %}
+                {% if snapshot.star_count is not None %}<div class="fact"><dt>Stars</dt><dd>{{ snapshot.star_count|intcomma }}</dd></div>{% endif %}
+                {% if snapshot.fork_count is not None %}<div class="fact"><dt>Forks</dt><dd>{{ snapshot.fork_count|intcomma }}</dd></div>{% endif %}
+                {% if snapshot.open_pr_count is not None %}<div class="fact"><dt>Open Pull Requests</dt><dd>{{ snapshot.open_pr_count|intcomma }}</dd></div>{% endif %}
+                {% if snapshot.open_issue_count is not None %}<div class="fact"><dt>Open Issues</dt><dd>{{ snapshot.open_issue_count|intcomma }}</dd></div>{% endif %}
+                {% endif %}
+                {% if repo_info.activity_updated %}
+                <div class="fact"><dt>Updated</dt><dd><time datetime="{{ repo_info.activity_updated|date:"c" }}">{{ repo_info.activity_updated|date:"M j, Y" }}</time></dd></div>
+                {% endif %}
+            </dl>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block charts %}
+{% if has_activity %}{% include "components/_chart_scripts.html" %}{% endif %}
+{% endblock %}

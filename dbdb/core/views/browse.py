@@ -29,6 +29,7 @@ from dbdb.core.models import (
     Feature,
     FeatureOption,
     Organization,
+    RepositoryInfo,
     SavedSearch,
     System,
     SystemFeature,
@@ -37,6 +38,7 @@ from dbdb.core.models import (
 )
 from dbdb.core.utils.filters import FilterChoice, FilterGroup
 from dbdb.core.utils.logos import MASCOT_ATTRIBUTE_SLUG
+from dbdb.core.utils.repositories import activity as activity_utils
 
 
 # Descriptor for a single displayable column in the browse results table.
@@ -71,6 +73,7 @@ _STATIC_COLUMNS = [
     ColumnDef('twitter-handle',      'Twitter',            'builtin'),
     ColumnDef('former-names',        'Former Names',       'builtin'),
     ColumnDef('logo-mascot',         'Logo Mascot',        'builtin'),
+    ColumnDef('git-activity',        'Git Activity',       'builtin'),
     ColumnDef('compatible-with',     'Compatible With',    'relationship'),
     ColumnDef('derived-from',        'Derived From',       'relationship'),
     ColumnDef('embedded',            'Embeds / Uses',      'relationship'),
@@ -117,6 +120,7 @@ _SEARCH_PARAM_TO_COL = {
     'inspired':    'inspired-by',
     'supported':   'supported-languages',
     'mascot':      'logo-mascot',
+    'activity':    'git-activity',
 }
 
 # Maps GET param → (verb_phrase, noun_label) for title generation.
@@ -133,6 +137,7 @@ _FIELD_NAME_MAP = {
     'country':        ('from',            'Country'),
     'supported':      (None, 'Supported Language'),
     'mascot':         (None, 'Logo Mascot'),
+    'activity':       (None, 'Git Activity'),
     'wikipedia_url':  (None, 'Wikipedia URL'),
     'system_url':     (None, 'Website URL'),
     'docs_url':       (None, 'Docs URL'),
@@ -154,6 +159,7 @@ _EXISTS_FILTER_MAP = {
     'acquired-by':    ('acquisitions__isnull',          False),
     'supported':      ('supported_languages__isnull',   False),
     'mascot':         ('logo__mascot_category__isnull', False),
+    'activity':       ('sourcerepo_url__repository_info__activity_level__isnull', False),
     'compatible':     ('compatible_with__isnull',       False),
     'derived':        ('derived_from__isnull',          False),
     'embeds':         ('embedded__isnull',              False),
@@ -219,7 +225,35 @@ _NEGATION_LOOKUPS = {
     'acquired-by': 'acquisitions__organization__slug',
     'supported':   'supported_languages__slug',
     'mascot':      'logo__mascot_category__slug',
+    'activity':    'sourcerepo_url__repository_info__activity_level',  # values mapped by _activity_levels()
 }
+
+# Git activity levels as browse filter choices, most active first: slug → label
+_ACTIVITY_LEVELS = {
+    level.name.lower(): level.label
+    for level in sorted(RepositoryInfo.ActivityLevel, key=lambda l: -l.value)
+}
+
+
+def _activity_cell(row, repo_count):
+    """Git Activity column data: level label/slug, tooltip and sort key, or None if unclassified."""
+    level = row.get('col_activity_level')
+    if level is None:
+        return None
+    info = RepositoryInfo(
+        activity_level=level,
+        activity_percentile=row.get('col_activity_pct'),
+        commits_last_year=row.get('col_activity_commits'),
+        authors_last_year=row.get('col_activity_authors'),
+    )
+    return {
+        'repo_info': info,
+        'slug': info.activity_level_slug,
+        'title': activity_utils.level_title(
+            info, repo_count, archived=row.get('col_activity_archived') is not None),
+        # Level first so Inactive sorts below Low even with a higher percentile
+        'sort': level * 1000 + (row.get('col_activity_pct') or 0),
+    }
 
 
 def _mascot_cell(row):
@@ -504,6 +538,13 @@ class BrowseView(MetadataMixin, View):
                 [FilterChoice(slug, name) for slug, name in mascot_names.items()],
             ))
 
+        # Git activity levels of the system's source repo (RepositoryInfo.activity_level)
+        other_filtersgroups.append(FilterGroup(
+            'activity',
+            'Git Activity',
+            [FilterChoice(slug, label) for slug, label in _ACTIVITY_LEVELS.items()],
+        ))
+
         # Add one FilterGroup per Attribute that has a sv_field configured.
         # Adding a new Attribute in the admin automatically shows up here.
         for attr in Attribute.objects.filter(sv_field__gt='').prefetch_related('options').order_by('name'):
@@ -547,6 +588,8 @@ class BrowseView(MetadataMixin, View):
             lookup = dict(Organization.objects.filter(slug__in=values).values_list('slug', 'name'))
         elif param == 'mascot':
             lookup = _mascot_category_names(values)
+        elif param == 'activity':
+            lookup = _ACTIVITY_LEVELS
         elif param == 'supported':
             lookup = dict(
                 AttributeOption.objects
@@ -629,6 +672,7 @@ class BrowseView(MetadataMixin, View):
         search_developer = _static_param('developer')
         search_supported = _static_param('supported')
         search_mascot = _static_param('mascot')
+        search_activity = [v.lower() for v in _static_param('activity')]
         search_embeds = _static_param('embeds')
         search_hosted_by = _static_param('hosted_by')
         search_inspired = _static_param('inspired')
@@ -677,6 +721,7 @@ class BrowseView(MetadataMixin, View):
             'inspired': search_inspired,
             'supported': search_supported,
             'mascot': search_mascot,
+            'activity': search_activity,
             'suffix': search_suffix,
             'name': search_name,
         }
@@ -899,6 +944,15 @@ class BrowseView(MetadataMixin, View):
             joined = f' {op_str} '.join(names) if len(names) < 3 else f"{', '.join(names[:-1])}, {op_str} {names[-1]}"
             search_parts.append(f'with a {joined} Logo Mascot')
 
+        # search - git activity level (existence handled by _EXISTS_FILTER_MAP; skip '*' here)
+        value_activity = [v for v in search_activity if v != '*']
+        if value_activity:
+            sqs_filters.append(Q(sourcerepo_url__repository_info__activity_level__in=
+                                 activity_utils.level_slugs(value_activity)))
+            names = [_ACTIVITY_LEVELS.get(v, v) for v in value_activity]
+            joined = f' {op_str} '.join(names) if len(names) < 3 else f"{', '.join(names[:-1])}, {op_str} {names[-1]}"
+            search_parts.append(f'with {joined} Git Activity')
+
         # search - attribute options (dynamic: one block per Attribute)
         for slug, (attr, param_slugs) in attr_searches.items():
             if search_op == and_ and len(param_slugs) > 1:
@@ -1079,6 +1133,8 @@ class BrowseView(MetadataMixin, View):
             current = SystemVersion.objects.filter(is_current=True)
             if param == 'country':
                 current = current.filter(_country_q(neg_vals))
+            elif param == 'activity':
+                current = current.filter(**{f'{_NEGATION_LOOKUPS[param]}__in': activity_utils.level_slugs(neg_vals)})
             else:
                 current = current.filter(**{f'{_NEGATION_LOOKUPS[param]}__in': neg_vals})
             sqs = sqs.exclude(id__in=current.values('id'))
@@ -1091,6 +1147,8 @@ class BrowseView(MetadataMixin, View):
                 negation_parts.append(f'Not Supporting {names}')
             elif param == 'mascot':
                 negation_parts.append(f'without a {names} Logo Mascot')
+            elif param == 'activity':
+                negation_parts.append(f'without {names} Git Activity')
             else:
                 verb, _ = _FIELD_NAME_MAP[param]
                 negation_parts.append(f'Not {verb} {names}')
@@ -1316,6 +1374,19 @@ class BrowseView(MetadataMixin, View):
                 col_mascot_cat_icon=F('logo__mascot_category__icon'),
             )
             value_fields += ['col_mascot', 'col_mascot_cat_slug', 'col_mascot_cat_name', 'col_mascot_cat_icon']
+        activity_repo_count = 0
+        if 'git-activity' in active_col_ids:
+            repo = 'sourcerepo_url__repository_info__'
+            results = results.annotate(
+                col_activity_level=F(repo + 'activity_level'),
+                col_activity_pct=F(repo + 'activity_percentile'),
+                col_activity_commits=F(repo + 'commits_last_year'),
+                col_activity_authors=F(repo + 'authors_last_year'),
+                col_activity_archived=F(repo + 'current__archival_timestamp'),
+            )
+            value_fields += ['col_activity_level', 'col_activity_pct', 'col_activity_commits',
+                             'col_activity_authors', 'col_activity_archived']
+            activity_repo_count = activity_utils.classified_repo_count()
 
         limit_param = get_params.get('limit', '').strip()
         limit = int(limit_param) if limit_param.isdigit() and int(limit_param) > 0 else None
@@ -1421,6 +1492,8 @@ class BrowseView(MetadataMixin, View):
                     col_values.append({'type': 'former-names', 'data': ', '.join(names)})
                 elif col.col_id == 'logo-mascot':
                     col_values.append({'type': 'mascot', 'data': _mascot_cell(r)})
+                elif col.col_id == 'git-activity':
+                    col_values.append({'type': 'activity', 'data': _activity_cell(r, activity_repo_count)})
             r['col_values'] = col_values
 
         has_results = len(results) > 0

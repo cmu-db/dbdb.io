@@ -1,0 +1,180 @@
+"""Git activity: the system factbox context and the /db/<slug>/activity page."""
+from datetime import timedelta
+
+from django.conf import settings
+from django.http import Http404
+from django.shortcuts import get_object_or_404, render
+from django.urls import reverse
+from django.utils import timezone
+from django.views import View
+from meta.views import MetadataMixin
+
+from dbdb.core.models import RepositoryInfo, RepositorySnapshot, System, SystemVersion
+from dbdb.core.utils.charts import Series, build_chart
+from dbdb.core.utils.repositories import activity as activity_utils
+
+SPARKLINE_WEEKS = 52
+RECENT_TABLE_WEEKS = 12
+
+# ?range= → weeks shown (None = all stored history)
+RANGES = {'1y': 52, '2y': 104, 'all': None}
+RANGE_LABELS = {'1y': '1 Year', '2y': '2 Years', 'all': 'All'}
+DEFAULT_RANGE = '1y'
+
+
+def _is_archived(repo_info) -> bool:
+    return bool(repo_info.current and repo_info.current.archival_timestamp)
+
+
+def activity_title(repo_info) -> str:
+    """Tooltip for a repo's level label ('' when unclassified)."""
+    if repo_info.activity_level is None:
+        return ''
+    return activity_utils.level_title(
+        repo_info, activity_utils.classified_repo_count(), archived=_is_archived(repo_info))
+
+
+def activity_context(repo_info, slug):
+    """Factbox data for a repo's git activity, or None if it has never been collected."""
+    if repo_info is None or repo_info.activity_updated is None:
+        return None
+    return {
+        'repo_info': repo_info,
+        'title': activity_title(repo_info),
+        'weeks': activity_utils.recent_weeks(repo_info, SPARKLINE_WEEKS),
+        'url': reverse('system_activity', args=[slug]),
+    }
+
+
+class SystemActivityView(MetadataMixin, View):
+    """Weekly commits, authors, PRs and issues for a system's source repository."""
+
+    template_name = 'core/system_activity.html'
+
+    def get_meta_title(self, context=None):
+        system = getattr(self, '_system', None)
+        name = system.name if system else 'Database'
+        return f'{name}{settings.DBDB_TITLE_SEPARATOR}Git Activity{settings.DBDB_TITLE_SEPARATOR}{settings.DBDB_SITE_NAME}'
+
+    def get_meta_description(self, context=None):
+        system = getattr(self, '_system', None)
+        repo_info = getattr(self, '_repo_info', None)
+        name = system.name if system else 'this database'
+        if repo_info and repo_info.commits_last_year is not None:
+            return (f'Weekly commit activity for the {name} source code repository: '
+                    f'{repo_info.commits_last_year:,} commits by {repo_info.authors_last_year or 0:,} '
+                    f'authors in the last year.')
+        return f'Weekly commit activity for the {name} source code repository.'
+
+    def get_meta_image(self, context=None):
+        sv = getattr(self, '_system_version', None)
+        if sv:
+            return self.request.build_absolute_uri(sv.card_url())
+        return None
+
+    def get(self, request, slug):
+        system = get_object_or_404(System, slug=slug)
+        version = (
+            SystemVersion.objects
+            .filter(system=system, is_current=True)
+            .select_related('sourcerepo_url')
+            .first()
+        )
+        if version is None or version.sourcerepo_url_id is None:
+            raise Http404("This system has no source code repository")
+        repo_info = (
+            RepositoryInfo.objects
+            .filter(sourcerepo_url_id=version.sourcerepo_url_id)
+            .select_related('current')
+            .first()
+        )
+        if repo_info is None:
+            raise Http404("This system's source code repository is not tracked")
+
+        self._system = system
+        self._system_version = version
+        self._repo_info = repo_info
+
+        range_key = request.GET.get('range', DEFAULT_RANGE)
+        if range_key not in RANGES:
+            range_key = DEFAULT_RANGE
+
+        context = {
+            'meta': self.get_meta(),
+            'system': system,
+            'version': version,
+            'repo_info': repo_info,
+            'snapshot': repo_info.current,
+            'level_title': activity_title(repo_info),
+            'ranges': [(key, RANGE_LABELS[key]) for key in RANGES],
+            'range': range_key,
+            'inactive_weeks': settings.GIT_ACTIVITY_INACTIVE_WEEKS,
+        }
+        context.update(self._charts(repo_info, RANGES[range_key]))
+        return render(request, self.template_name, context)
+
+    def _charts(self, repo_info, weeks):
+        """Chart, summary and table context for the last *weeks* weeks (None = everything)."""
+        rows = list(repo_info.activity.order_by('week').values_list('week', 'commits', 'authors'))
+        if not rows:
+            return {'has_activity': False}
+
+        this_week = activity_utils.week_start(timezone.now())
+        first = rows[0][0] if weeks is None else this_week - timedelta(weeks=weeks - 1)
+        commits = {w: c for w, c, _ in rows}
+        authors = {w: a for w, _, a in rows}
+        series = activity_utils.fill_weeks(commits, first, this_week)
+        labels = [w for w, _ in series]
+
+        snapshots = list(
+            repo_info.snapshots
+            .filter(status=RepositorySnapshot.Status.VALID)   # failed/partial ones store zeros
+            .order_by('created')
+            .only('created', 'merged_pr_count', 'closed_issue_count', 'star_count', 'commit_count')
+        )
+        merged = activity_utils.snapshot_deltas(snapshots, 'merged_pr_count')
+        closed = activity_utils.snapshot_deltas(snapshots, 'closed_issue_count')
+
+        charts = [build_chart(
+            'commits', 'bar', 'Commits per Week', labels,
+            [Series('Commits', [c for _, c in series]),
+             Series('Authors', [authors.get(w, 0) for w in labels], kind='line')],
+            x_format='week', x_label='Week',
+        )]
+        if merged or closed:
+            # Snapshot history only starts when collection began; skip the weeks before it
+            tracked = [w for w in labels if w >= min([*merged, *closed])]
+            charts.append(build_chart(
+                'prs-issues', 'bar', 'Pull Requests Merged and Issues Closed per Week', tracked,
+                [Series('PRs Merged', [round(merged.get(w, 0), 1) for w in tracked], slot=3),
+                 Series('Issues Closed', [round(closed.get(w, 0), 1) for w in tracked], slot=4)],
+                x_format='week', x_label='Week',
+            ))
+        history = [s for s in snapshots if s.star_count is not None or s.commit_count is not None]
+        if len(history) >= 2:
+            charts.append(build_chart(
+                'history', 'line', 'Stars and Total Commits', [s.created.date() for s in history],
+                [Series('Stars', [s.star_count for s in history]),
+                 Series('Total Commits', [s.commit_count for s in history], axis='y2')],
+                x_format='date', x_label='Snapshot', y_label='Stars', y2_label='Commits',
+            ))
+
+        busiest = max(rows, key=lambda r: (r[1], r[0]))
+        recent = [
+            {
+                'week': w,
+                'commits': c,
+                'authors': authors.get(w, 0),
+                'prs': merged.get(w),
+                'issues': closed.get(w),
+            }
+            for w, c in reversed(series[-RECENT_TABLE_WEEKS:])
+        ]
+        return {
+            'has_activity': True,
+            'charts': charts,
+            'first_week': rows[0][0],
+            'last_week': max((w for w, c, _ in rows if c), default=None),
+            'busiest': {'week': busiest[0], 'commits': busiest[1]},
+            'recent': recent,
+        }

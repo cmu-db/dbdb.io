@@ -47,6 +47,18 @@
   --ok:   #1f8a5b;
   --warn: #7a5a00;
 
+  /* Charts (static/core/js/charts.js) and git activity levels: aliases of the
+     palette above, never new colors. Defined once here; dark mode follows
+     because the aliased variables change under [data-bs-theme="dark"]. */
+  --chart-1:       var(--accent);    /* primary series: commits, leaderboard bars */
+  --chart-2:       var(--ink-soft);  /* secondary series: authors */
+  --chart-3:       var(--ok);        /* PRs merged */
+  --chart-4:       var(--warn);      /* issues closed */
+  --chart-grid:    var(--rule-soft);
+  --chart-axis:    var(--muted);
+  --chart-text:    var(--ink);
+  --chart-surface: var(--surface);
+
   /* Bootstrap override */
   --bs-focus-ring-color: color-mix(in srgb, var(--accent) 60%, transparent);
   --bs-focus-ring-width: 0.25rem;
@@ -1629,3 +1641,23 @@ div.systems-extra { margin-top: 20px; }
 .logo-ver-ext { font-family: var(--mono); font-size: .8rem; color: var(--ink-soft); text-transform: uppercase; }
 .logo-ver-dim { font-family: var(--mono); font-size: .8rem; color: var(--ink-soft); }
 .logo-ver-hash { font-family: var(--mono); font-size: .8rem; color: var(--ink-soft); }
+
+/* Charts (templates/components/_chart.html); colors live in charts.js via --chart-* */
+.dbdb-chart-title { font-family: var(--mono); font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+
+/* Git activity level label (templates/components/_activity_level.html), styled like .cite-meta */
+.activity-level {
+  font-family: var(--mono); font-size: .62rem; text-transform: uppercase; letter-spacing: .05em;
+  border: 1px solid currentColor; white-space: nowrap;
+}
+.activity-level-high     { color: var(--ok); }
+.activity-level-medium   { color: var(--warn); }
+.activity-level-low      { color: var(--ink-soft); border-color: var(--rule); }
+.activity-level-inactive { color: var(--muted); border-color: var(--rule); border-style: dashed; }
+a.activity-level-link:hover .activity-level { background: var(--tint); }
+
+/* 52-week commit sparkline in the factbox (templates/components/_activity_sparkline.html) */
+.activity-spark { vertical-align: middle; overflow: visible; }
+.activity-spark rect { fill: var(--chart-1); }
+.activity-spark-base { stroke: var(--chart-grid); stroke-width: 1; }
+a.activity-spark-link:hover .activity-spark rect { fill: var(--accent-2); }

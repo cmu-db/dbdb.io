@@ -50,6 +50,7 @@ from dbdb.core.models import (
 )
 from dbdb.core.utils.versions import delete_latest_version, finalize_new_version
 
+from .activity import activity_context
 from .api import CounterView
 
 
@@ -324,6 +325,8 @@ class SystemView(MetadataMixin, View):
         ]
 
         repo_snapshot = None
+        repo_info = None
+        activity = None
         if system_version.sourcerepo_url_id:
             repo_info = (
                 RepositoryInfo.objects
@@ -333,6 +336,7 @@ class SystemView(MetadataMixin, View):
             )
             if repo_info:
                 repo_snapshot = repo_info.current
+                activity = activity_context(repo_info, system.slug)
 
         hosted_services = _attach_data_models(list(system_version.hosted_services.all()))
 
@@ -356,6 +360,7 @@ class SystemView(MetadataMixin, View):
             'counter_token': CounterView.build_token('system', pk=system.id),
             'Status': CitationUrl.Status,
             'repo_snapshot': repo_snapshot,
+            'activity': activity,
             'has_revision': has_revision,
             'approved_ver': approved_ver,
             'citations': self.all_citations,
