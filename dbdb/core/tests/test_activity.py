@@ -194,7 +194,7 @@ class SettingsCheckTestCase(SimpleTestCase):
         self.assertEqual(activity.settings_problems(), [])
         self.assertEqual(activity.check_settings(), [])
 
-    @override_settings(GIT_ACTIVITY_TREND_WEEKS=26)
+    @override_settings(GIT_ACTIVITY_TREND_WEEKS=27)
     def test_trend_must_fit_in_sparkline(self):
         self.assertIn('GIT_ACTIVITY_TREND_WEEKS', activity.settings_problems()[0])
 
@@ -214,17 +214,17 @@ class TrendTestCase(SimpleTestCase):
 
     def test_up_down_flat(self):
         from dbdb.core.views.activity import activity_trend
-        # 13 weeks of 1, then 13 of 2, then the current partial week (ignored)
-        up = activity_trend(self._weeks([1] * 13 + [2] * 13 + [0]))
+        # 13 complete weeks of 1, then 13 of 2
+        up = activity_trend(self._weeks([1] * 13 + [2] * 13))
         self.assertEqual(up, (1, 'Up from 13 commits in the previous 13 weeks to 26 in the last 13 complete weeks'))
-        self.assertEqual(activity_trend(self._weeks([2] * 13 + [1] * 13 + [99]))[0], -1)
-        self.assertEqual(activity_trend(self._weeks([1] * 26 + [0])), (0, ''))
+        self.assertEqual(activity_trend(self._weeks([99] + [2] * 13 + [1] * 13))[0], -1)
+        self.assertEqual(activity_trend(self._weeks([1] * 26)), (0, ''))
         self.assertEqual(activity_trend(self._weeks([1] * 10)), (0, ''))
 
     @override_settings(GIT_ACTIVITY_TREND_WEEKS=2)
     def test_trend_weeks_from_settings(self):
         from dbdb.core.views.activity import activity_trend
-        self.assertEqual(activity_trend(self._weeks([9, 9, 1, 1, 3, 4, 0])),
+        self.assertEqual(activity_trend(self._weeks([9, 9, 1, 1, 3, 4])),
                          (1, 'Up from 2 commits in the previous 2 weeks to 7 in the last 2 complete weeks'))
 
 
@@ -451,6 +451,10 @@ class ActivityPagesTestCase(TestCase):
         self.assertContains(response, 'title="50th percentile of 1 tracked repositories (12 commits by 3 authors in the last year)"')
         self.assertContains(response, 'href="/db/shaolin-db/activity"')
         self.assertContains(response, 'class="activity-spark"')
+        # The sparkline ends at the last complete week, not the current one
+        weeks = response.context['activity']['weeks']
+        self.assertEqual(weeks[-1][0], activity.week_start(timezone.now()) - timedelta(weeks=1))
+        self.assertEqual(weeks[-1][1], 2)
         self.assertContains(response, 'Last 90 Days: 7 commits')
         # Last 13 complete weeks (2 commits) vs. the 13 before (5): down
         self.assertContains(response, 'class="fa-solid fa-down-long" title="Down from 5 commits in the previous 13 weeks to 2 in the last 13 complete weeks"')
@@ -481,14 +485,21 @@ class ActivityPagesTestCase(TestCase):
         self.assertContains(response, '50th percentile')
         commits = response.context['charts'][0]['config']
         self.assertEqual(len(commits['labels']), 52)
-        self.assertEqual(sum(commits['series'][0]['data']), 12)
+        # The current, unfinished week (5 commits) is left out
+        self.assertEqual(sum(commits['series'][0]['data']), 7)
+        this_week = activity.week_start(timezone.now())
+        self.assertEqual(commits['labels'][-1], (this_week - timedelta(weeks=1)).isoformat())
         prs = response.context['charts'][1]['config']['series'][0]
         # 3 merged PRs spread over the weeks between snapshots, rounded to whole numbers
         self.assertTrue(all(isinstance(v, int) for v in prs['data']))
         self.assertLessEqual(abs(sum(prs['data']) - 3), 1)
         self.assertEqual([s['slot'] for s in response.context['charts'][1]['series']], [1, 2])
         self.assertEqual(response.context['busiest']['commits'], 5)
-        self.assertEqual(response.context['recent'][0]['commits'], 5)
+        self.assertEqual(response.context['recent'][0]['week'], this_week - timedelta(weeks=1))
+        self.assertEqual(response.context['recent'][0]['commits'], 2)
+        # All range buttons share one style; the selected one is only marked active
+        self.assertContains(response, 'class="btn btn-edit active" aria-current="true">1 Year</a>', html=False)
+        self.assertNotContains(response, 'btn-solid')
         self.assertEqual(len(response.context['recent']), 12)
         with self.settings(GIT_ACTIVITY_RECENT_TABLE_WEEKS=3, GIT_ACTIVITY_SPARKLINE_WEEKS=30):
             self.assertEqual(len(self.client.get(reverse('system_activity', args=['shaolin-db'])).context['recent']), 3)
@@ -500,7 +511,7 @@ class ActivityPagesTestCase(TestCase):
             response = self.client.get(reverse('system_activity', args=['shaolin-db']), {'range': key})
             self.assertEqual(len(response.context['charts'][0]['config']['labels']), weeks)
         response = self.client.get(reverse('system_activity', args=['shaolin-db']), {'range': 'all'})
-        self.assertEqual(len(response.context['charts'][0]['config']['labels']), 21)
+        self.assertEqual(len(response.context['charts'][0]['config']['labels']), 20)
 
     def test_empty_state_and_404s(self):
         self.info.activity.all().delete()

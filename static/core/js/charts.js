@@ -23,7 +23,8 @@
     var charts = [];
     var root = document.documentElement;
     var numberFormat = new Intl.NumberFormat();
-    var monthFormat = new Intl.DateTimeFormat(undefined, { month: 'short', year: 'numeric', timeZone: 'UTC' });
+    var monthFormat = new Intl.DateTimeFormat(undefined, { month: 'short', timeZone: 'UTC' });
+    var DAY_MS = 24 * 60 * 60 * 1000;
     var dayFormat = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 
     function cssVar(name) {
@@ -34,6 +35,7 @@
         return {
             slots: [1, 2, 3, 4].map(function (i) { return cssVar('--chart-' + i); }),
             grid: cssVar('--chart-grid'),
+            divider: cssVar('--chart-divider'),
             axis: cssVar('--chart-axis'),
             text: cssVar('--chart-text'),
             surface: cssVar('--chart-surface'),
@@ -47,6 +49,69 @@
         // 'YYYY-MM-DD' (or a full ISO timestamp) as UTC
         var d = new Date(label.length === 10 ? label + 'T00:00:00Z' : label);
         return isNaN(d) ? null : d;
+    }
+
+    // Month axis for week/date charts: each month is labeled once, at its first
+    // point, with a gridline marking where it starts. A week belongs to the month
+    // holding its Wednesday (most of its days), so weeks that straddle two
+    // months land sensibly. How many labels fit depends on the chart's width
+    // (recomputed on resize), so narrow screens thin out to every 3rd/6th month
+    // and then to years.
+    var LABEL_PX = 64;                        // room for one label, e.g. "Jan 2026"
+    var MONTH_STEPS = [1, 3, 6, 12, 24, 60];  // months between labels
+
+    function monthAxis(labels, xFormat, plotWidth) {
+        var months = labels.map(function (label) {
+            var d = parseDate(label);
+            if (!d) {
+                return null;
+            }
+            if (xFormat === 'week') {
+                d = new Date(d.getTime() + 3 * DAY_MS);
+            }
+            return d;
+        });
+        var starts = [];
+        months.forEach(function (d, i) {
+            var prev = i ? months[i - 1] : null;
+            if (d && (!prev || d.getUTCMonth() !== prev.getUTCMonth() || d.getUTCFullYear() !== prev.getUTCFullYear())) {
+                starts.push(i);
+            }
+        });
+        var maxLabels = Math.max(1, Math.floor(plotWidth / LABEL_PX));
+        var pxPerPoint = plotWidth / Math.max(1, labels.length);
+        var shown = [];
+        var step = 1;
+        for (var s = 0; s < MONTH_STEPS.length; s++) {
+            step = MONTH_STEPS[s];
+            shown = starts.filter(function (i) {
+                var d = months[i];
+                return step < 12 ? d.getUTCMonth() % step === 0
+                                 : d.getUTCMonth() === 0 && d.getUTCFullYear() % (step / 12) === 0;
+            });
+            // A partial first month (e.g. one week of December) has no room for
+            // its label before the next one, so leave it unlabeled
+            if (shown.length > 1 && (shown[1] - shown[0]) * pxPerPoint < LABEL_PX) {
+                shown.shift();
+            }
+            if (shown.length <= maxLabels) {
+                break;
+            }
+        }
+        var text = {};
+        var lines = {};
+        shown.forEach(function (i, n) {
+            var d = months[i];
+            var m = d.getUTCMonth();
+            lines[i] = true;
+            if (step >= 12) {
+                text[i] = String(d.getUTCFullYear());
+            } else {
+                // The year goes on January and on the first label
+                text[i] = monthFormat.format(d) + (m === 0 || n === 0 ? ' ' + d.getUTCFullYear() : '');
+            }
+        });
+        return { text: text, lines: lines };
     }
 
     function formatLabel(label, xFormat, long) {
@@ -64,6 +129,39 @@
 
     function formatNumber(value) {
         return value === null || value === undefined ? '' : numberFormat.format(value);
+    }
+
+    // Value-axis ticks: once the axis reaches 10,000, abbreviate every tick
+    // with K/M/B (52,800 → 52.8K), using just enough decimals to tell the
+    // ticks apart. Tooltips keep the full number.
+    var ABBREVIATE_FROM = 10000;
+    var UNITS = [[1e9, 'B'], [1e6, 'M'], [1e3, 'K']];
+
+    function formatTick(value, index, ticks) {
+        var top = Math.max.apply(null, ticks.map(function (t) { return Math.abs(t.value); }));
+        if (top < ABBREVIATE_FROM) {
+            return formatNumber(value);
+        }
+        var unit = UNITS.filter(function (u) { return top >= u[0]; })[0];
+        var stepSize = ticks.length > 1 ? Math.abs(ticks[1].value - ticks[0].value) : unit[0];
+        var digits = Math.min(3, Math.max(0, Math.ceil(Math.log10(unit[0] / stepSize) - 1e-9)));
+        var format = new Intl.NumberFormat(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+        return value === 0 ? '0' : format.format(value / unit[0]) + unit[1];
+    }
+
+    // Recompute a chart's month labels for its current width (on every update,
+    // including resizes). Bound to the spec because the first update runs
+    // inside the Chart constructor.
+    function monthLabels(spec) {
+        return {
+            id: 'dbdbMonthLabels',
+            beforeUpdate: function (chart) {
+                if (spec.$dated) {
+                    // The value axes take some of the width; 85% is a close enough guess
+                    spec.$months = monthAxis(spec.labels, spec.xFormat, chart.width * 0.85);
+                }
+            }
+        };
     }
 
     // Watermark: the dbdb.io logo (static/core/images/watermark.svg, passed in by
@@ -159,6 +257,12 @@
         Object.keys(o.scales).forEach(function (key) {
             var scale = o.scales[key];
             scale.grid.color = p.grid;
+            if (spec.$months && key === (spec.kind === 'hbar' ? 'y' : 'x')) {
+                // Only at month starts (not the first point, which sits on the axis edge)
+                scale.grid.color = function (ctx) {
+                    return ctx.index > 0 && spec.$months.lines[ctx.index] ? p.divider : 'transparent';
+                };
+            }
             scale.border = { display: false };
             scale.ticks.color = p.axis;
             scale.ticks.font = { family: p.mono, size: 11 };
@@ -176,32 +280,39 @@
         var labelAxis = horizontal ? 'y' : 'x';
         var scales = {};
 
+        var dated = spec.xFormat === 'week' || spec.xFormat === 'date';
+        spec.$dated = dated;
+        // Placeholder until the monthLabels plugin knows the chart's width
+        spec.$months = dated ? { text: {}, lines: {} } : null;
         scales[labelAxis] = {
             stacked: spec.stacked,
-            grid: { display: false },
-            ticks: {
-                autoSkip: true, maxRotation: 0, autoSkipPadding: 16,
-                callback: function (value) { return formatLabel(this.getLabelForValue(value), spec.xFormat, false); }
+            // Dated axes draw one gridline per month start (colored in applyTheme)
+            grid: { display: dated, drawTicks: dated, tickLength: 6 },
+            ticks: dated ? {
+                autoSkip: false, maxRotation: 0,
+                callback: function (value, index) { return spec.$months.text[index] || ''; }
+            } : {
+                autoSkip: true, maxRotation: 0, autoSkipPadding: 16
             }
         };
         // Bars must start at zero; lines (e.g. star counts) zoom in on their range
         var fromZero = spec.kind !== 'line';
         scales[valueAxis] = {
             stacked: spec.stacked, beginAtZero: fromZero, grid: {},
-            ticks: { precision: 0, callback: formatNumber },
+            ticks: { precision: 0, callback: formatTick },
             title: { display: !!spec.yLabel, text: spec.yLabel }
         };
         if (hasY2) {
             scales.y2 = {
                 position: 'right', beginAtZero: fromZero, grid: { display: false },
-                ticks: { precision: 0, callback: formatNumber },
+                ticks: { precision: 0, callback: formatTick },
                 title: { display: !!spec.y2Label, text: spec.y2Label }
             };
         }
 
         return {
             type: horizontal ? 'bar' : spec.kind,
-            plugins: [watermark],
+            plugins: [watermark, monthLabels(spec)],
             data: {
                 labels: spec.labels,
                 datasets: spec.series.map(function (s) {

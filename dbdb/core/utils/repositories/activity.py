@@ -64,10 +64,10 @@ def settings_problems() -> list[str]:
             f"GIT_ACTIVITY_WINDOW_WEEKS ({settings.GIT_ACTIVITY_WINDOW_WEEKS})")
     if settings.GIT_ACTIVITY_SPARKLINE_WEEKS < 1:
         problems.append(f"GIT_ACTIVITY_SPARKLINE_WEEKS ({settings.GIT_ACTIVITY_SPARKLINE_WEEKS}) must be >= 1")
-    if not 1 <= 2 * settings.GIT_ACTIVITY_TREND_WEEKS < settings.GIT_ACTIVITY_SPARKLINE_WEEKS:
+    if not 1 <= 2 * settings.GIT_ACTIVITY_TREND_WEEKS <= settings.GIT_ACTIVITY_SPARKLINE_WEEKS:
         problems.append(
             f"GIT_ACTIVITY_TREND_WEEKS ({settings.GIT_ACTIVITY_TREND_WEEKS}) must be >= 1 and twice it must be "
-            f"less than GIT_ACTIVITY_SPARKLINE_WEEKS ({settings.GIT_ACTIVITY_SPARKLINE_WEEKS})")
+            f"at most GIT_ACTIVITY_SPARKLINE_WEEKS ({settings.GIT_ACTIVITY_SPARKLINE_WEEKS})")
     if settings.GIT_ACTIVITY_RECENT_TABLE_WEEKS < 1:
         problems.append(f"GIT_ACTIVITY_RECENT_TABLE_WEEKS ({settings.GIT_ACTIVITY_RECENT_TABLE_WEEKS}) must be >= 1")
     if settings.GIT_ACTIVITY_BACKFILL_WEEKS < settings.GIT_ACTIVITY_WINDOW_WEEKS:
@@ -394,7 +394,7 @@ def level_slugs(values) -> list[int]:
 
 
 def recent_weeks(repo_info, weeks: int, today: date | None = None) -> list[tuple[date, int]]:
-    """(week, commits) for the last *weeks* weeks ending this week, zero-filled."""
+    """(week, commits) for the *weeks* weeks ending with the week containing *today* (default now), zero-filled."""
     this_week = week_start(today or timezone.now())
     first = this_week - timedelta(weeks=weeks - 1)
     rows = dict(repo_info.activity.filter(week__gte=first).values_list('week', 'commits'))

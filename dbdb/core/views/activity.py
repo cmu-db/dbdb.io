@@ -36,7 +36,10 @@ def activity_context(repo_info, slug):
     """Factbox data for a repo's git activity, or None if it has never been collected."""
     if repo_info is None or repo_info.activity_updated is None:
         return None
-    weeks = activity_utils.recent_weeks(repo_info, settings.GIT_ACTIVITY_SPARKLINE_WEEKS)
+    # End at the last complete week: the current one has only just started, so
+    # its near-empty bar would read as a sudden drop
+    last_complete = timezone.now() - timedelta(weeks=1)
+    weeks = activity_utils.recent_weeks(repo_info, settings.GIT_ACTIVITY_SPARKLINE_WEEKS, today=last_complete)
     trend, trend_title = activity_trend(weeks)
     return {
         'repo_info': repo_info,
@@ -51,11 +54,11 @@ def activity_context(repo_info, slug):
 def activity_trend(weeks):
     """(+1 / -1 / 0, tooltip): the last GIT_ACTIVITY_TREND_WEEKS complete weeks vs. as many before.
 
-    *weeks* is [(week, commits), ...] ending with the current, still partial
-    week, which is left out so a Monday doesn't always read as a drop.
+    *weeks* is the factbox sparkline: [(week, commits), ...], oldest first,
+    ending with the last complete week.
     """
     n = settings.GIT_ACTIVITY_TREND_WEEKS
-    complete = [c for _, c in weeks[:-1]]
+    complete = [c for _, c in weeks]
     if n < 1 or len(complete) < 2 * n:
         return 0, ''
     recent = sum(complete[-n:])
@@ -141,11 +144,16 @@ class SystemActivityView(MetadataMixin, View):
         if not rows:
             return {'has_activity': False}
 
-        this_week = activity_utils.week_start(timezone.now())
-        first = rows[0][0] if weeks is None else this_week - timedelta(weeks=weeks - 1)
+        # End at the last complete week: the current one has only just started,
+        # so its near-empty bar and row would read as a sudden drop
+        last = activity_utils.week_start(timezone.now()) - timedelta(weeks=1)
+        rows = [r for r in rows if r[0] <= last]
+        if not rows:
+            return {'has_activity': False}
+        first = rows[0][0] if weeks is None else last - timedelta(weeks=weeks - 1)
         commits = {w: c for w, c, _ in rows}
         authors = {w: a for w, _, a in rows}
-        series = activity_utils.fill_weeks(commits, first, this_week)
+        series = activity_utils.fill_weeks(commits, first, last)
         labels = [w for w, _ in series]
 
         snapshots = list(

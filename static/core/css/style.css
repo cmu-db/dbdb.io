@@ -55,6 +55,7 @@
   --chart-3:       var(--muted);     /* spare slots for charts with 3+ series */
   --chart-4:       var(--accent-2);
   --chart-grid:    var(--rule-soft);
+  --chart-divider: var(--rule-soft);  /* month boundaries on dated x axes */
   --chart-axis:    var(--muted);
   --chart-text:    var(--ink);
   --chart-surface: var(--surface);
@@ -1070,6 +1071,8 @@ table.rtable tbody tr:hover .r-name { color: var(--accent); }
   border: 1.5px solid var(--ink); background: transparent; color: var(--ink) !important;
   padding: .5rem .85rem; gap: .45rem; transition: background .15s, color .15s;
 }
+/* Selected button in a group of toggles (e.g. the activity page's time range): filled, same size */
+.btn-edit.active { background: var(--ink); color: var(--paper) !important; }
 
 .entry-tags { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: 1rem; }
 .entry-lead-block {

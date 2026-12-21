@@ -17,7 +17,7 @@
         {% if has_activity %}
         <div class="d-flex justify-content-end gap-2 mb-3" role="group" aria-label="Time range">
             {% for key, label in ranges %}
-            <a href="?range={{ key }}" class="btn {% if key == range %}btn-solid{% else %}btn-edit{% endif %}"{% if key == range %} aria-current="true"{% endif %}>{{ label }}</a>
+            <a href="?range={{ key }}" class="btn btn-edit{% if key == range %} active{% endif %}"{% if key == range %} aria-current="true"{% endif %}>{{ label }}</a>
             {% endfor %}
         </div>
 
@@ -40,7 +40,7 @@
                 <tbody>
                     {% for row in recent %}
                     <tr>
-                        <td><time datetime="{{ row.week|date:"Y-m-d" }}">{{ row.week|date:"D M j, Y" }}</time></td>
+                        <td>{# Weeks always start on Sunday, so the weekday is left out; on phones the year wraps below #}<time datetime="{{ row.week|date:"Y-m-d" }}"><span class="text-nowrap">{{ row.week|date:"M j" }}</span><span class="d-none d-sm-inline">,</span> <span class="d-block d-sm-inline">{{ row.week|date:"Y" }}</span></time></td>
                         <td class="text-end">{{ row.commits|intcomma }}</td>
                         <td class="text-end">{{ row.authors|intcomma }}</td>
                         <td class="text-end">{% if row.prs is None %}<span class="r-dash">&mdash;</span>{% else %}{{ row.prs|floatformat:"0g" }}{% endif %}</td>
