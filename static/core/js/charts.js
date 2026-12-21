@@ -25,7 +25,7 @@
     var numberFormat = new Intl.NumberFormat();
     var monthFormat = new Intl.DateTimeFormat(undefined, { month: 'short', timeZone: 'UTC' });
     var DAY_MS = 24 * 60 * 60 * 1000;
-    var dayFormat = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+    var dayFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 
     function cssVar(name) {
         return getComputedStyle(root).getPropertyValue(name).trim();

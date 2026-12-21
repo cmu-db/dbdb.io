@@ -259,7 +259,7 @@ class SparklineTestCase(SimpleTestCase):
         self.assertIn('x="0" y="0" width="2" height="16"', html)  # busiest week is full height
         self.assertIn('x="6" y="12" width="2" height="4"', html)  # 1/4 of the peak
         self.assertIn('5 commits in the last 3 weeks', html)
-        self.assertIn('Week of Sun Nov 29, 2026: 4 commits', html)
+        self.assertIn('Week of Nov 29, 2026: 4 commits', html)
         self.assertIn('href="/db/rza/activity"', html)
         self.assertNotIn('style=', html)
 
