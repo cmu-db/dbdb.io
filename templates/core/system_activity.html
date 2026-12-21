@@ -83,7 +83,7 @@
                 {% if snapshot.archival_timestamp %}
                 <div class="fact"><dt>Archived</dt><dd><time datetime="{{ snapshot.archival_timestamp|date:"c" }}">{{ snapshot.archival_timestamp|date:"M j, Y" }}</time></dd></div>
                 {% elif snapshot.last_commit_timestamp %}
-                <div class="fact"><dt>Last Commit</dt><dd><time datetime="{{ snapshot.last_commit_timestamp|date:"c" }}">{{ snapshot.last_commit_timestamp|date:"M j, Y" }}</time></dd></div>
+                <div class="fact"><dt>Latest Commit</dt><dd><time datetime="{{ snapshot.last_commit_timestamp|date:"c" }}">{{ snapshot.last_commit_timestamp|date:"M j, Y" }}</time></dd></div>
                 {% endif %}
                 {% if snapshot.star_count is not None %}<div class="fact"><dt>Stars</dt><dd>{{ snapshot.star_count|intcomma }}</dd></div>{% endif %}
                 {% if snapshot.fork_count is not None %}<div class="fact"><dt>Forks</dt><dd>{{ snapshot.fork_count|intcomma }}</dd></div>{% endif %}

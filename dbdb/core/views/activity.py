@@ -13,8 +13,6 @@ from dbdb.core.models import RepositoryInfo, RepositorySnapshot, System, SystemV
 from dbdb.core.utils.charts import Series, build_chart
 from dbdb.core.utils.repositories import activity as activity_utils
 
-SPARKLINE_WEEKS = 52
-RECENT_TABLE_WEEKS = 12
 
 # ?range= → weeks shown (None = all stored history)
 RANGES = {'1y': 52, '2y': 104, 'all': None}
@@ -38,12 +36,36 @@ def activity_context(repo_info, slug):
     """Factbox data for a repo's git activity, or None if it has never been collected."""
     if repo_info is None or repo_info.activity_updated is None:
         return None
+    weeks = activity_utils.recent_weeks(repo_info, settings.GIT_ACTIVITY_SPARKLINE_WEEKS)
+    trend, trend_title = activity_trend(weeks)
     return {
         'repo_info': repo_info,
         'title': activity_title(repo_info),
-        'weeks': activity_utils.recent_weeks(repo_info, SPARKLINE_WEEKS),
+        'weeks': weeks,
         'url': reverse('system_activity', args=[slug]),
+        'trend': trend,
+        'trend_title': trend_title,
     }
+
+
+def activity_trend(weeks):
+    """(+1 / -1 / 0, tooltip): the last GIT_ACTIVITY_TREND_WEEKS complete weeks vs. as many before.
+
+    *weeks* is [(week, commits), ...] ending with the current, still partial
+    week, which is left out so a Monday doesn't always read as a drop.
+    """
+    n = settings.GIT_ACTIVITY_TREND_WEEKS
+    complete = [c for _, c in weeks[:-1]]
+    if n < 1 or len(complete) < 2 * n:
+        return 0, ''
+    recent = sum(complete[-n:])
+    previous = sum(complete[-2 * n:-n])
+    if recent == previous:
+        return 0, ''
+    direction = 'Up' if recent > previous else 'Down'
+    return (1 if recent > previous else -1,
+            f"{direction} from {previous:,} commit{'s' if previous != 1 else ''} in the previous "
+            f"{n} weeks to {recent:,} in the last {n} complete weeks")
 
 
 class SystemActivityView(MetadataMixin, View):
@@ -168,7 +190,7 @@ class SystemActivityView(MetadataMixin, View):
                 'prs': merged.get(w),
                 'issues': closed.get(w),
             }
-            for w, c in reversed(series[-RECENT_TABLE_WEEKS:])
+            for w, c in reversed(series[-settings.GIT_ACTIVITY_RECENT_TABLE_WEEKS:])
         ]
         return {
             'has_activity': True,

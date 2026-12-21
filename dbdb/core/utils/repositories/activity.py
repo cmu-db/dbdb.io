@@ -62,6 +62,14 @@ def settings_problems() -> list[str]:
         problems.append(
             f"GIT_ACTIVITY_INACTIVE_WEEKS ({settings.GIT_ACTIVITY_INACTIVE_WEEKS}) must be between 1 and "
             f"GIT_ACTIVITY_WINDOW_WEEKS ({settings.GIT_ACTIVITY_WINDOW_WEEKS})")
+    if settings.GIT_ACTIVITY_SPARKLINE_WEEKS < 1:
+        problems.append(f"GIT_ACTIVITY_SPARKLINE_WEEKS ({settings.GIT_ACTIVITY_SPARKLINE_WEEKS}) must be >= 1")
+    if not 1 <= 2 * settings.GIT_ACTIVITY_TREND_WEEKS < settings.GIT_ACTIVITY_SPARKLINE_WEEKS:
+        problems.append(
+            f"GIT_ACTIVITY_TREND_WEEKS ({settings.GIT_ACTIVITY_TREND_WEEKS}) must be >= 1 and twice it must be "
+            f"less than GIT_ACTIVITY_SPARKLINE_WEEKS ({settings.GIT_ACTIVITY_SPARKLINE_WEEKS})")
+    if settings.GIT_ACTIVITY_RECENT_TABLE_WEEKS < 1:
+        problems.append(f"GIT_ACTIVITY_RECENT_TABLE_WEEKS ({settings.GIT_ACTIVITY_RECENT_TABLE_WEEKS}) must be >= 1")
     if settings.GIT_ACTIVITY_BACKFILL_WEEKS < settings.GIT_ACTIVITY_WINDOW_WEEKS:
         problems.append(
             f"GIT_ACTIVITY_BACKFILL_WEEKS ({settings.GIT_ACTIVITY_BACKFILL_WEEKS}) must be >= "

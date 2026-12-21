@@ -198,10 +198,11 @@ class SystemView(MetadataMixin, View):
             obj = getattr(system_version, field)
             return self.process_citations([obj])[0] if obj else None
 
+        # Footnote numbers follow this order; keep it the same as the factbox
         system_url_citation     = _url_citation('system_url')
-        sourcerepo_url_citation = _url_citation('sourcerepo_url')
         docs_url_citation       = _url_citation('docs_url')
         blog_url_citation       = _url_citation('blog_url')
+        sourcerepo_url_citation = _url_citation('sourcerepo_url')
         wikipedia_url_citation  = _url_citation('wikipedia_url')
         twitter_url_citation    = _url_citation('twitter_url')
 

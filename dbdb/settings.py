@@ -290,6 +290,12 @@ GIT_ACTIVITY_INACTIVE_WEEKS    = env.int('GIT_ACTIVITY_INACTIVE_WEEKS', default=
 GIT_ACTIVITY_HIGH_PERCENTILE   = env.int('GIT_ACTIVITY_HIGH_PERCENTILE', default=75)     # >= this => High
 GIT_ACTIVITY_MEDIUM_PERCENTILE = env.int('GIT_ACTIVITY_MEDIUM_PERCENTILE', default=40)   # >= this => Medium, else Low
 GIT_ACTIVITY_MIN_REPOS         = env.int('GIT_ACTIVITY_MIN_REPOS', default=20)           # fewer repos => no levels at all
+# Display only (no re-ranking needed): weeks in the factbox sparkline, weeks
+# compared by the factbox's 90-day up/down arrow (this many complete weeks vs.
+# the same number before them), and rows in the activity page's Recent Weeks table.
+GIT_ACTIVITY_SPARKLINE_WEEKS    = env.int('GIT_ACTIVITY_SPARKLINE_WEEKS', default=52)
+GIT_ACTIVITY_TREND_WEEKS        = env.int('GIT_ACTIVITY_TREND_WEEKS', default=13)
+GIT_ACTIVITY_RECENT_TABLE_WEEKS = env.int('GIT_ACTIVITY_RECENT_TABLE_WEEKS', default=12)
 # Commit authors left out of activity (case-insensitive substring of name or
 # email), in addition to anything containing "[bot]".
 GIT_ACTIVITY_BOT_AUTHORS       = env.list('GIT_ACTIVITY_BOT_AUTHORS',
