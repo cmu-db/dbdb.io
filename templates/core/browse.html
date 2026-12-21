@@ -179,7 +179,7 @@
                     <th {% if col.col_id == 'tags' %}class="d-none d-md-table-cell"{% endif %}>
                         <button type="button" class="sort-btn"
                                 data-sort-col="{{ forloop.counter0|add:2 }}"
-                                data-sort-type="{% if col.col_id == 'start-year' or col.col_id == 'end-year' or col.col_id == 'acquired-year' or col.col_id == 'git-activity' %}numeric{% else %}text{% endif %}"
+                                data-sort-type="{% if col.col_id == 'start-year' or col.col_id == 'end-year' or col.col_id == 'acquired-year' or col.col_id == 'activity' %}numeric{% else %}text{% endif %}"
                                 {% if col.col_id == 'acquired-year' %}data-sort-default="desc"{% endif %}
                                 data-col-id="{{ col.col_id }}">
                             {# Start / End Year #}

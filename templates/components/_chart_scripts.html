@@ -4,4 +4,4 @@ Chart.js plus the site's chart theme. Include once, in {% block charts %}, on
 pages that render components/_chart.html, so other pages don't load Chart.js.
 {% endcomment %}
 <script src="{{ CHARTJS_URL }}" integrity="{{ CHARTJS_INTEGRITY }}" crossorigin="anonymous"></script>
-<script src="{% static 'core/js/charts.js' %}"></script>
+<script src="{% static 'core/js/charts.js' %}" data-watermark="{% static 'core/images/watermark.svg' %}"></script>

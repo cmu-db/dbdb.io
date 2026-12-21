@@ -52,8 +52,8 @@
      because the aliased variables change under [data-bs-theme="dark"]. */
   --chart-1:       var(--accent);    /* primary series: commits, leaderboard bars */
   --chart-2:       var(--ink-soft);  /* secondary series: authors */
-  --chart-3:       var(--ok);        /* PRs merged */
-  --chart-4:       var(--warn);      /* issues closed */
+  --chart-3:       var(--muted);     /* spare slots for charts with 3+ series */
+  --chart-4:       var(--accent-2);
   --chart-grid:    var(--rule-soft);
   --chart-axis:    var(--muted);
   --chart-text:    var(--ink);

@@ -73,7 +73,7 @@ _STATIC_COLUMNS = [
     ColumnDef('twitter-handle',      'Twitter',            'builtin'),
     ColumnDef('former-names',        'Former Names',       'builtin'),
     ColumnDef('logo-mascot',         'Logo Mascot',        'builtin'),
-    ColumnDef('git-activity',        'Git Activity',       'builtin'),
+    ColumnDef('activity',            'Source Repo Activity', 'builtin'),
     ColumnDef('compatible-with',     'Compatible With',    'relationship'),
     ColumnDef('derived-from',        'Derived From',       'relationship'),
     ColumnDef('embedded',            'Embeds / Uses',      'relationship'),
@@ -120,7 +120,7 @@ _SEARCH_PARAM_TO_COL = {
     'inspired':    'inspired-by',
     'supported':   'supported-languages',
     'mascot':      'logo-mascot',
-    'activity':    'git-activity',
+    'activity':    'activity',
 }
 
 # Maps GET param → (verb_phrase, noun_label) for title generation.
@@ -137,7 +137,7 @@ _FIELD_NAME_MAP = {
     'country':        ('from',            'Country'),
     'supported':      (None, 'Supported Language'),
     'mascot':         (None, 'Logo Mascot'),
-    'activity':       (None, 'Git Activity'),
+    'activity':       (None, 'Source Repo Activity'),
     'wikipedia_url':  (None, 'Wikipedia URL'),
     'system_url':     (None, 'Website URL'),
     'docs_url':       (None, 'Docs URL'),
@@ -236,7 +236,7 @@ _ACTIVITY_LEVELS = {
 
 
 def _activity_cell(row, repo_count):
-    """Git Activity column data: level label/slug, tooltip and sort key, or None if unclassified."""
+    """Source Repo Activity column data: level label/slug, tooltip and sort key, or None if unclassified."""
     level = row.get('col_activity_level')
     if level is None:
         return None
@@ -541,7 +541,7 @@ class BrowseView(MetadataMixin, View):
         # Git activity levels of the system's source repo (RepositoryInfo.activity_level)
         other_filtersgroups.append(FilterGroup(
             'activity',
-            'Git Activity',
+            'Source Repo Activity',
             [FilterChoice(slug, label) for slug, label in _ACTIVITY_LEVELS.items()],
         ))
 
@@ -951,7 +951,7 @@ class BrowseView(MetadataMixin, View):
                                  activity_utils.level_slugs(value_activity)))
             names = [_ACTIVITY_LEVELS.get(v, v) for v in value_activity]
             joined = f' {op_str} '.join(names) if len(names) < 3 else f"{', '.join(names[:-1])}, {op_str} {names[-1]}"
-            search_parts.append(f'with {joined} Git Activity')
+            search_parts.append(f'with {joined} Source Repo Activity')
 
         # search - attribute options (dynamic: one block per Attribute)
         for slug, (attr, param_slugs) in attr_searches.items():
@@ -1148,7 +1148,7 @@ class BrowseView(MetadataMixin, View):
             elif param == 'mascot':
                 negation_parts.append(f'without a {names} Logo Mascot')
             elif param == 'activity':
-                negation_parts.append(f'without {names} Git Activity')
+                negation_parts.append(f'without {names} Source Repo Activity')
             else:
                 verb, _ = _FIELD_NAME_MAP[param]
                 negation_parts.append(f'Not {verb} {names}')
@@ -1375,7 +1375,7 @@ class BrowseView(MetadataMixin, View):
             )
             value_fields += ['col_mascot', 'col_mascot_cat_slug', 'col_mascot_cat_name', 'col_mascot_cat_icon']
         activity_repo_count = 0
-        if 'git-activity' in active_col_ids:
+        if 'activity' in active_col_ids:
             repo = 'sourcerepo_url__repository_info__'
             results = results.annotate(
                 col_activity_level=F(repo + 'activity_level'),
@@ -1492,7 +1492,7 @@ class BrowseView(MetadataMixin, View):
                     col_values.append({'type': 'former-names', 'data': ', '.join(names)})
                 elif col.col_id == 'logo-mascot':
                     col_values.append({'type': 'mascot', 'data': _mascot_cell(r)})
-                elif col.col_id == 'git-activity':
+                elif col.col_id == 'activity':
                     col_values.append({'type': 'activity', 'data': _activity_cell(r, activity_repo_count)})
             r['col_values'] = col_values
 

@@ -446,7 +446,7 @@ class ActivityPagesTestCase(TestCase):
         # Merged into the Source Code fact
         self.assertNotContains(response, '<dt>Git Activity</dt>')
         self.assertContains(response, 'Activity: <a href="/db/shaolin-db/activity"')
-        self.assertContains(response, 'title="View the git activity charts"><i class="fa-solid fa-circle-info"></i>')
+        self.assertContains(response, 'title="View the source repo activity charts"><i class="fa-solid fa-circle-info"></i>')
         self.assertContains(response, 'class="activity-level activity-level-high px-1"')
         self.assertContains(response, 'title="50th percentile of 1 tracked repositories (12 commits by 3 authors in the last year)"')
         self.assertContains(response, 'href="/db/shaolin-db/activity"')
@@ -469,7 +469,7 @@ class ActivityPagesTestCase(TestCase):
     def test_activity_page(self):
         response = self.client.get(reverse('system_activity', args=['shaolin-db']))
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'Shaolin DB: Git Activity')
+        self.assertContains(response, 'Shaolin DB: Source Repo Activity')
         self.assertContains(response, 'data-dbdb-chart="chart-commits-data"')
         self.assertContains(response, 'id="chart-commits-data"')
         self.assertContains(response, 'data-dbdb-chart="chart-prs-issues-data"')
@@ -477,12 +477,16 @@ class ActivityPagesTestCase(TestCase):
         self.assertContains(response, '<table class="visually-hidden">')
         self.assertContains(response, 'chart.umd.min.js')
         self.assertContains(response, 'core/js/charts.js')
+        self.assertContains(response, 'data-watermark="/static/core/images/watermark.svg"')
         self.assertContains(response, '50th percentile')
         commits = response.context['charts'][0]['config']
         self.assertEqual(len(commits['labels']), 52)
         self.assertEqual(sum(commits['series'][0]['data']), 12)
         prs = response.context['charts'][1]['config']['series'][0]
-        self.assertAlmostEqual(sum(prs['data']), 3, places=1)
+        # 3 merged PRs spread over the weeks between snapshots, rounded to whole numbers
+        self.assertTrue(all(isinstance(v, int) for v in prs['data']))
+        self.assertLessEqual(abs(sum(prs['data']) - 3), 1)
+        self.assertEqual([s['slot'] for s in response.context['charts'][1]['series']], [1, 2])
         self.assertEqual(response.context['busiest']['commits'], 5)
         self.assertEqual(response.context['recent'][0]['commits'], 5)
         self.assertEqual(len(response.context['recent']), 12)
@@ -515,7 +519,7 @@ class ActivityPagesTestCase(TestCase):
     def test_browse_filter_column_and_negation(self):
         response, slugs = self._browse('activity=high')
         self.assertEqual(slugs, {'shaolin-db'})
-        self.assertIn('High Git Activity', response.context['title'])
+        self.assertIn('High Source Repo Activity', response.context['title'])
         cell = [c for c in response.context['results'][0]['col_values'] if c['type'] == 'activity'][0]['data']
         self.assertEqual(cell['slug'], 'high')
         self.assertEqual(cell['sort'], 3050)
@@ -526,12 +530,12 @@ class ActivityPagesTestCase(TestCase):
         response, slugs = self._browse('activity=!high')
         self.assertNotIn('shaolin-db', slugs)
         self.assertIn('sqlite', slugs)
-        self.assertIn('without High Git Activity', response.context['title'])
+        self.assertIn('without High Source Repo Activity', response.context['title'])
         _, slugs = self._browse('activity=*')
         self.assertEqual(slugs, {'shaolin-db'})
 
     def test_browse_column_without_filter(self):
-        response, _ = self._browse('cols=git-activity')
+        response, _ = self._browse('cols=activity')
         cells = {r['slug']: [c for c in r['col_values'] if c['type'] == 'activity'][0]['data']
                  for r in response.context['results']}
         self.assertEqual(cells['shaolin-db']['slug'], 'high')

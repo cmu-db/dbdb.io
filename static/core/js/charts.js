@@ -11,6 +11,7 @@
  *   <canvas data-dbdb-chart="ID"> + <script type="application/json" id="ID">
  * built by dbdb.core.utils.charts.build_chart(). They render on page load.
  * Helpers for drawing from other scripts: window.dbdbCharts.bar / line / horizontalBar.
+ * Every chart carries a faint dbdb.io logo watermark behind its data.
  */
 (function () {
     'use strict';
@@ -64,6 +65,71 @@
     function formatNumber(value) {
         return value === null || value === undefined ? '' : numberFormat.format(value);
     }
+
+    // Watermark: the dbdb.io logo (static/core/images/watermark.svg, passed in by
+    // _chart_scripts.html as data-watermark) drawn as a faint single-color
+    // silhouette in --chart-text, so it follows the light/dark theme. It sits
+    // centered in the plot area behind the data, so it never covers anything.
+    // Falls back to the text "dbdb.io" until (or if) the image can't be loaded.
+    var WATERMARK_ALPHA = 0.08;
+    var watermarkUrl = document.currentScript && document.currentScript.dataset.watermark;
+    var logo = null;
+    var tinted = {};  // 'color|w|h' → offscreen canvas
+
+    if (watermarkUrl) {
+        logo = new Image();
+        logo.onload = function () {
+            charts.forEach(function (chart) { chart.draw(); });
+        };
+        logo.src = watermarkUrl;
+    }
+
+    function tintedLogo(color, w, h) {
+        var key = color + '|' + w + '|' + h;
+        if (!tinted[key]) {
+            var canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            var c = canvas.getContext('2d');
+            c.drawImage(logo, 0, 0, w, h);
+            c.globalCompositeOperation = 'source-in';  // keep the logo's shape, replace its colors
+            c.fillStyle = color;
+            c.fillRect(0, 0, w, h);
+            tinted[key] = canvas;
+        }
+        return tinted[key];
+    }
+
+    var watermark = {
+        id: 'dbdbWatermark',
+        beforeDatasetsDraw: function (chart) {
+            var area = chart.chartArea;
+            var ctx = chart.ctx;
+            var color = cssVar('--chart-text');
+            var cx = (area.left + area.right) / 2;
+            var cy = (area.top + area.bottom) / 2;
+            ctx.save();
+            ctx.globalAlpha = WATERMARK_ALPHA;
+            if (logo && logo.complete && logo.naturalWidth) {
+                // 70% of the plot height, but never wider than 40% of it
+                var aspect = logo.naturalWidth / logo.naturalHeight;
+                var h = area.height * 0.7;
+                var w = Math.min(h * aspect, area.width * 0.4);
+                h = w / aspect;
+                var ratio = window.devicePixelRatio || 1;
+                var image = tintedLogo(color, Math.round(w * ratio), Math.round(h * ratio));
+                ctx.drawImage(image, cx - w / 2, cy - h / 2, w, h);
+            } else {
+                var size = Math.max(14, Math.min(area.height * 0.22, area.width * 0.12));
+                ctx.fillStyle = color;
+                ctx.font = '600 ' + size + 'px ' + cssVar('--serif');
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('dbdb.io', cx, cy);
+            }
+            ctx.restore();
+        }
+    };
 
     function datasetStyle(series, p) {
         var color = p.slots[(series.slot - 1) % p.slots.length];
@@ -135,6 +201,7 @@
 
         return {
             type: horizontal ? 'bar' : spec.kind,
+            plugins: [watermark],
             data: {
                 labels: spec.labels,
                 datasets: spec.series.map(function (s) {

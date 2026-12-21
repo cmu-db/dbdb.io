@@ -82,7 +82,7 @@
             {% endif %}
         </td>
         {% elif col_val.type == 'activity' %}
-        {# Git activity level, linking to all systems at that level; the percentile is in the tooltip #}
+        {# Source repo activity level, linking to all systems at that level; the percentile is in the tooltip #}
         <td class="r-model" data-sort-val="{% if col_val.data %}{{ col_val.data.sort }}{% endif %}">
             {% if col_val.data %}
                 {% url 'browse' as browse_url %}

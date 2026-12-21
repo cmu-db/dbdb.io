@@ -63,7 +63,7 @@
         <div class="fact"><dt>Source Code</dt><dd>
             {% citation_factbox_link version.sourcerepo_url kind="source" target="_src_"|add:system.slug %}{% if sourcerepo_url_citation %}<span class="cites">{% citation_footnote sourcerepo_url_citation %}</span>{% endif %}
             {% if activity %}
-              <span class="d-flex align-items-center gap-2 small text-muted">Activity: {% activity_level activity.repo_info title=activity.title url=activity.url %}{% activity_sparkline activity.weeks url=activity.url %}<a href="{{ activity.url }}" class="lnk" title="View the git activity charts"><i class="fa-solid fa-circle-info"></i></a></span>
+              <span class="d-flex align-items-center gap-2 small text-muted">Activity: {% activity_level activity.repo_info title=activity.title url=activity.url %}{% activity_sparkline activity.weeks url=activity.url %}<a href="{{ activity.url }}" class="lnk" title="View the source repo activity charts"><i class="fa-solid fa-circle-info"></i></a></span>
             {% endif %}
             {% if repo_snapshot %}
               <span class="d-block small text-muted"><time datetime="{{ repo_snapshot.created|date:"c" }}">Accessed: {{ repo_snapshot.created|date:"M j, Y" }}</time></span>

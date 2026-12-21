@@ -76,7 +76,7 @@ class SystemActivityView(MetadataMixin, View):
     def get_meta_title(self, context=None):
         system = getattr(self, '_system', None)
         name = system.name if system else 'Database'
-        return f'{name}{settings.DBDB_TITLE_SEPARATOR}Git Activity{settings.DBDB_TITLE_SEPARATOR}{settings.DBDB_SITE_NAME}'
+        return f'{name}{settings.DBDB_TITLE_SEPARATOR}Source Repo Activity{settings.DBDB_TITLE_SEPARATOR}{settings.DBDB_SITE_NAME}'
 
     def get_meta_description(self, context=None):
         system = getattr(self, '_system', None)
@@ -168,8 +168,10 @@ class SystemActivityView(MetadataMixin, View):
             tracked = [w for w in labels if w >= min([*merged, *closed])]
             charts.append(build_chart(
                 'prs-issues', 'bar', 'Pull Requests Merged and Issues Closed per Week', tracked,
-                [Series('PRs Merged', [round(merged.get(w, 0), 1) for w in tracked], slot=3),
-                 Series('Issues Closed', [round(closed.get(w, 0), 1) for w in tracked], slot=4)],
+                # Whole numbers: a fraction of a PR (from spreading a multi-week
+                # snapshot gap) would only confuse people
+                [Series('PRs Merged', [round(merged.get(w, 0)) for w in tracked]),
+                 Series('Issues Closed', [round(closed.get(w, 0)) for w in tracked])],
                 x_format='week', x_label='Week',
             ))
         history = [s for s in snapshots if s.star_count is not None or s.commit_count is not None]

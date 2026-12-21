@@ -8,7 +8,7 @@
 {% block content %}
 {% page_title %}
 {% ptitle_kicker %}<a href="{% url 'system' system.slug %}">Database Entry</a>{% endptitle_kicker %}
-{% ptitle_title %}{{ system.name }}: Git Activity{% endptitle_title %}
+{% ptitle_title %}{{ system.name }}: Source Repo Activity{% endptitle_title %}
 {% ptitle_sub %}Weekly commits on the default branch{% if repo_info.activity_branch %} (<code>{{ repo_info.activity_branch }}</code>){% endif %} of the {% system_link system %} source code repository{% endptitle_sub %}
 {% endpage_title %}
 
@@ -43,8 +43,8 @@
                         <td><time datetime="{{ row.week|date:"Y-m-d" }}">{{ row.week|date:"D M j, Y" }}</time></td>
                         <td class="text-end">{{ row.commits|intcomma }}</td>
                         <td class="text-end">{{ row.authors|intcomma }}</td>
-                        <td class="text-end">{% if row.prs is None %}<span class="r-dash">&mdash;</span>{% else %}{{ row.prs|floatformat:"-1" }}{% endif %}</td>
-                        <td class="text-end">{% if row.issues is None %}<span class="r-dash">&mdash;</span>{% else %}{{ row.issues|floatformat:"-1" }}{% endif %}</td>
+                        <td class="text-end">{% if row.prs is None %}<span class="r-dash">&mdash;</span>{% else %}{{ row.prs|floatformat:"0g" }}{% endif %}</td>
+                        <td class="text-end">{% if row.issues is None %}<span class="r-dash">&mdash;</span>{% else %}{{ row.issues|floatformat:"0g" }}{% endif %}</td>
                     </tr>
                     {% endfor %}
                 </tbody>
