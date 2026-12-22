@@ -1,0 +1,29 @@
+{% comment %}
+One chart. Build the context with dbdb.core.utils.charts.build_chart() and
+include it as {% include "components/_chart.html" with chart=chart %}.
+Pass in_section=True when the page already gives the chart its own heading
+(e.g. an <h2> in an .entry-section): the caption is then only for screen
+readers and the figure drops its bottom margin.
+charts.js draws the <canvas> from the json_script config, using the site
+palette. The visually-hidden table holds the same numbers for screen readers
+and crawlers. The page must include components/_chart_scripts.html in
+{% block charts %}.
+{% endcomment %}
+<figure class="dbdb-chart{% if in_section %} mb-0{% else %} mb-4{% endif %}">
+    <figcaption class="{% if in_section %}visually-hidden{% else %}dbdb-chart-title mb-2{% endif %}">{{ chart.title }}</figcaption>
+    <div class="ratio ratio-21x9">
+        <canvas id="chart-{{ chart.id }}" data-dbdb-chart="{{ chart.data_id }}" role="img" aria-label="{{ chart.title }}"></canvas>
+    </div>
+    {{ chart.config|json_script:chart.data_id }}
+    <table class="visually-hidden">
+        <caption>{{ chart.title }}</caption>
+        <thead>
+            <tr><th scope="col">{{ chart.x_label }}</th>{% for s in chart.series %}<th scope="col">{{ s.label }}</th>{% endfor %}</tr>
+        </thead>
+        <tbody>
+            {% for label, values in chart.rows %}
+            <tr><th scope="row">{{ label }}</th>{% for v in values %}<td>{{ v }}</td>{% endfor %}</tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</figure>

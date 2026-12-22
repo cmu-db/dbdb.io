@@ -8,6 +8,8 @@
 {% load alerts %}
 {% load page_title %}
 {% load version_tags %}
+{% load activity %}
+{% load humanize %}
 
 
 {% block content %}
@@ -46,29 +48,37 @@
     </div>
     <dl>
         {% if version.system_url %}
-        <div class="fact"><dt>Website</dt><dd>{% citation_factbox_link version.system_url target="_"|add:system.slug %}{% if system_url_citation %}<span class="cites">{% citation_footnote system_url_citation %}</span>{% endif %}</dd></div>
+        <div class="fact"><dt>Website</dt><dd>{% citation_factbox_link version.system_url kind="website" target="_"|add:system.slug %}{% if system_url_citation %}<span class="cites">{% citation_footnote system_url_citation %}</span>{% endif %}</dd></div>
+        {% endif %}
+
+        {% if version.docs_url %}
+        <div class="fact"><dt>Tech Docs</dt><dd>{% citation_factbox_link version.docs_url kind="docs" target="_docs_"|add:system.slug %}{% if docs_url_citation %}<span class="cites">{% citation_footnote docs_url_citation %}</span>{% endif %}</dd></div>
+        {% endif %}
+
+        {% if version.blog_url %}
+        <div class="fact"><dt>Blog</dt><dd>{% citation_factbox_link version.blog_url kind="blog" target="_blog_"|add:system.slug %}{% if blog_url_citation %}<span class="cites">{% citation_footnote blog_url_citation %}</span>{% endif %}</dd></div>
         {% endif %}
 
         {% if version.sourcerepo_url %}
         <div class="fact"><dt>Source Code</dt><dd>
-            {% citation_factbox_link version.sourcerepo_url target="_src_"|add:system.slug %}{% if sourcerepo_url_citation %}<span class="cites">{% citation_footnote sourcerepo_url_citation %}</span>{% endif %}
+            {% citation_factbox_link version.sourcerepo_url kind="source" target="_src_"|add:system.slug %}{% if sourcerepo_url_citation %}<span class="cites">{% citation_footnote sourcerepo_url_citation %}</span>{% endif %}
+            {% if activity %}
+              <span class="d-flex align-items-center gap-2 small text-muted">Activity: {% activity_level activity.repo_info title=activity.title url=activity.url %}{% activity_sparkline activity.weeks url=activity.url %}<a href="{{ activity.url }}" class="lnk" title="View the source repo activity charts"><i class="fa-solid fa-circle-info"></i></a></span>
+            {% endif %}
             {% if repo_snapshot %}
               <span class="d-block small text-muted"><time datetime="{{ repo_snapshot.created|date:"c" }}">Accessed: {{ repo_snapshot.created|date:"M j, Y" }}</time></span>
               {% if repo_snapshot.archival_timestamp %}
               <span class="d-block small text-muted"><time datetime="{{ repo_snapshot.archival_timestamp|date:"c" }}">Archived: {{ repo_snapshot.archival_timestamp|date:"M j, Y" }}</time></span>
               {% elif repo_snapshot.last_commit_timestamp %}
-              <span class="d-block small text-muted"><time datetime="{{ repo_snapshot.last_commit_timestamp|date:"c" }}">Last Commit: {{ repo_snapshot.last_commit_timestamp|date:"M j, Y" }}</time></span>
+              <span class="d-block small text-muted"><time datetime="{{ repo_snapshot.last_commit_timestamp|date:"c" }}">Latest Commit: {{ repo_snapshot.last_commit_timestamp|date:"M j, Y" }}</time></span>
               {% endif %}
             {% endif %}
+            {% if activity %}
+              {% with n=activity.repo_info.commits_last_90d|default:0 %}
+              <span class="d-block small text-muted">Last 90 Days: {{ n|intcomma }} commit{{ n|pluralize }}{% if activity.trend %} <i class="fa-solid {% if activity.trend > 0 %}fa-up-long{% else %}fa-down-long{% endif %}" title="{{ activity.trend_title }}"></i>{% endif %}</span>
+              {% endwith %}
+            {% endif %}
         </dd></div>
-        {% endif %}
-
-        {% if version.docs_url %}
-        <div class="fact"><dt>Tech Docs</dt><dd>{% citation_factbox_link version.docs_url target="_docs_"|add:system.slug %}{% if docs_url_citation %}<span class="cites">{% citation_footnote docs_url_citation %}</span>{% endif %}</dd></div>
-        {% endif %}
-
-        {% if version.blog_url %}
-        <div class="fact"><dt>Blog</dt><dd>{% citation_factbox_link version.blog_url target="_blog_"|add:system.slug %}{% if blog_url_citation %}<span class="cites">{% citation_footnote blog_url_citation %}</span>{% endif %}</dd></div>
         {% endif %}
 
         {% if developer_orgs %}
@@ -187,14 +197,14 @@
         {% if version.twitter_url %}
         <div class="fact">
             <dt>Twitter</dt>
-            <dd>{% citation_factbox_link version.twitter_url label=version.twitter_handle icon="fa-brands fa-twitter" target="_twitter_"|add:system.slug %}{% if twitter_url_citation %}<span class="cites">{% citation_footnote twitter_url_citation %}</span>{% endif %}</dd>
+            <dd>{% citation_factbox_link version.twitter_url kind="twitter" target="_twitter_"|add:system.slug %}{% if twitter_url_citation %}<span class="cites">{% citation_footnote twitter_url_citation %}</span>{% endif %}</dd>
         </div>
         {% endif %}
 
         {% if version.wikipedia_url %}
         <div class="fact">
             <dt>Wikipedia</dt>
-            <dd>{% citation_factbox_link version.wikipedia_url icon="fa-brands fa-wikipedia-w me-1" target="_"|add:system.slug %}{% if wikipedia_url_citation %}<span class="cites">{% citation_footnote wikipedia_url_citation %}</span>{% endif %}</dd>
+            <dd>{% citation_factbox_link version.wikipedia_url kind="wikipedia" target="_"|add:system.slug %}{% if wikipedia_url_citation %}<span class="cites">{% citation_footnote wikipedia_url_citation %}</span>{% endif %}</dd>
         </div>
         {% endif %}
 

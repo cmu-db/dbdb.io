@@ -18,4 +18,6 @@ def navbar_flatpages(request):
         'DBDB_META_DATETIME_FORMAT': settings.DBDB_META_DATETIME_FORMAT,
         'DBDB_FOUNDING_YEAR':   settings.DBDB_FOUNDING_YEAR,
         'FONTAWESOME_CSS_URL':  settings.FONTAWESOME_CSS_URL,
+        'CHARTJS_URL':          settings.CHARTJS_URL,
+        'CHARTJS_INTEGRITY':    settings.CHARTJS_INTEGRITY,
     }

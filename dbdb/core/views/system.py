@@ -50,6 +50,7 @@ from dbdb.core.models import (
 )
 from dbdb.core.utils.versions import delete_latest_version, finalize_new_version
 
+from .activity import activity_context
 from .api import CounterView
 
 
@@ -197,10 +198,11 @@ class SystemView(MetadataMixin, View):
             obj = getattr(system_version, field)
             return self.process_citations([obj])[0] if obj else None
 
+        # Footnote numbers follow this order; keep it the same as the factbox
         system_url_citation     = _url_citation('system_url')
-        sourcerepo_url_citation = _url_citation('sourcerepo_url')
         docs_url_citation       = _url_citation('docs_url')
         blog_url_citation       = _url_citation('blog_url')
+        sourcerepo_url_citation = _url_citation('sourcerepo_url')
         wikipedia_url_citation  = _url_citation('wikipedia_url')
         twitter_url_citation    = _url_citation('twitter_url')
 
@@ -324,6 +326,8 @@ class SystemView(MetadataMixin, View):
         ]
 
         repo_snapshot = None
+        repo_info = None
+        activity = None
         if system_version.sourcerepo_url_id:
             repo_info = (
                 RepositoryInfo.objects
@@ -333,6 +337,7 @@ class SystemView(MetadataMixin, View):
             )
             if repo_info:
                 repo_snapshot = repo_info.current
+                activity = activity_context(repo_info, system.slug)
 
         hosted_services = _attach_data_models(list(system_version.hosted_services.all()))
 
@@ -356,6 +361,7 @@ class SystemView(MetadataMixin, View):
             'counter_token': CounterView.build_token('system', pk=system.id),
             'Status': CitationUrl.Status,
             'repo_snapshot': repo_snapshot,
+            'activity': activity,
             'has_revision': has_revision,
             'approved_ver': approved_ver,
             'citations': self.all_citations,
@@ -1315,7 +1321,7 @@ class SystemLogosView(MetadataMixin, View):
         all_versions = (
             SystemVersion.objects
             .filter(system=system, logo__isnull=False)
-            .select_related('logo')
+            .select_related('logo', 'logo__mascot_category')
             .order_by('-ver')
         )
         # One row per unique Logo (file contents), from the newest version that used it

@@ -1,0 +1,307 @@
+"""CommitRules: matching, defaults (parity with the old hardcoded checks), model, admin, command, scanners."""
+import io
+import re
+import shutil
+import tempfile
+from datetime import UTC, datetime, timedelta
+from unittest import mock
+
+import git
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.core.management import call_command
+from django.test import SimpleTestCase, TestCase
+from django.urls import reverse
+
+from dbdb.core.models import (
+    Attribute, AttributeOption, CitationUrl, CommitRule, RepositoryInfo, System, SystemVersion,
+)
+from dbdb.core.utils.repositories.generic import GenericGitCollector
+from dbdb.core.utils.repositories.rules import (
+    AGENT, BOT, OTHER, CommitRules, Rule, agent_rule_specs, bot_rule_specs, message_trailers,
+)
+
+AGENTS = [('aider', 'Aider'), ('claude', 'Claude'), ('codex', 'Codex'),
+          ('copilot', 'Copilot'), ('cursor', 'Cursor'), ('gemini', 'Gemini')]
+
+
+def in_memory_rules(agents=()):
+    """CommitRules from the default specs without touching the database (for SimpleTestCase)."""
+    rules, next_id = [], 1
+    options = [(AttributeOption(pk=i + 1, slug=slug, name=name), slug, name) for i, (slug, name) in enumerate(agents)]
+    specs = [(None, spec) for spec in bot_rule_specs()]
+    specs += [(option, spec) for option, slug, name in options for spec in agent_rule_specs(slug, name)]
+    for agent, spec in specs:
+        key = re.compile(spec['trailer_key'], re.IGNORECASE) if spec['target'] == 'trailer' else None
+        rules.append(Rule(next_id, spec['kind'], spec['target'], agent, key, re.compile(spec['pattern'], re.IGNORECASE)))
+        next_id += 1
+    return CommitRules(rules, 'test')
+
+
+def _agent_options():
+    attribute, _ = Attribute.objects.get_or_create(slug='agent', defaults={'name': 'Coding Agents'})
+    return {slug: AttributeOption.objects.create(attribute=attribute, slug=slug, name=name) for slug, name in AGENTS}
+
+
+def _seed_agent_rules(options):
+    for option in options.values():
+        for spec in agent_rule_specs(option.slug, option.name):
+            CommitRule.objects.create(agent=option, **spec)
+
+
+# ── the old hardcoded agent check, kept verbatim to prove the default rules match it ──
+
+_OLD_TRAILER_RE = re.compile(
+    r'^(?:co-authored?-by|made-with|generated-(?:by|with)|powered-by|ai-author)\s*:(.+)$',
+    re.IGNORECASE | re.MULTILINE)
+_OLD_EMAIL_RE = re.compile(r'<[^@]+@([^>]+)>')
+_OLD_BOT_EMAIL_RE = re.compile(r'noreply|no-reply|\[bot\]', re.IGNORECASE)
+
+
+def _old_agent_matches(slug, name, author, message):
+    pattern = re.compile(r'\b' + re.escape(slug) + r'\b', re.IGNORECASE)
+    ids = {slug.lower(), name.lower(), slug.lower() + '[bot]', slug.lower() + ' [bot]'}
+    if author.strip().lower() in ids:
+        return True
+    for val in _OLD_TRAILER_RE.findall(message):
+        val = val.strip()
+        if '<' in val:
+            if val[:val.index('<')].strip().lower() in ids:
+                return True
+            m = _OLD_EMAIL_RE.search(val)
+            if m and (pattern.search(m.group(1)) or (_OLD_BOT_EMAIL_RE.search(m.group(0)) and pattern.search(val[:val.index('<')].strip().lower()))):
+                return True
+        elif pattern.search(val):
+            return True
+    return False
+
+
+# (author name, commit message) pairs covering every branch of the old check
+PARITY_CASES = [
+    ('Claude', 'Fix'),
+    ('claude[bot]', 'Fix'),
+    ('Copilot [bot]', 'Fix'),
+    ('Claude Warren', 'Fix'),                                                      # a person named Claude
+    ('RZA', 'Fix\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>'),     # versioned model name
+    ('RZA', 'Fix\n\nCo-authored-by: Claude <noreply@anthropic.com>'),
+    ('RZA', 'Fix\n\nCo-authored-by: Claude Devarenne <claude.devarenne@gmail.com>'),  # a person
+    ('RZA', 'Fix\n\nCo-authored-by: Someone <bot@claude.ai>'),                      # email domain
+    ('RZA', 'Fix\n\nMade-with: Cursor'),                                            # bare value
+    ('RZA', 'Fix\n\nGenerated-with: openGemini tools'),                             # not a word match
+    ('RZA', 'Fix\n\nGenerated-by: Gemini CLI'),
+    ('RZA', 'Fix\n\nSigned-off-by: Claude <noreply@anthropic.com>'),                # DCO key never counts
+    ('RZA', 'Fix\n\nCo-authored-by: copilot-swe-agent[bot] <198982749+Copilot@users.noreply.github.com>'),
+    ('RZA', 'Fix\n\nCo-authored-by: aider (gpt-5) <noreply@aider.chat>'),
+    ('RZA', 'Fix\n\nAI-Author: Codex'),
+    ('RZA', 'Fix\n\nPowered-By : Claude'),
+    ('RZA', 'Mentions Claude in the prose: but not as a trailer key we know'),
+    ('Codex Team', 'Fix\n\nCo-authored-by: Ghostface <ghostface@wu.example>'),
+]
+
+
+class MessageTrailersTestCase(SimpleTestCase):
+
+    def test_parses_key_value_lines(self):
+        message = 'Subject\n\nBody text\nCo-authored-by: GZA <gza@wu.example>\nMade-with : Cursor\n'
+        self.assertEqual(message_trailers(message),
+                         [('Co-authored-by', 'GZA <gza@wu.example>'), ('Made-with', 'Cursor')])
+        self.assertEqual(message_trailers(''), [])
+
+
+class DefaultRulesTestCase(SimpleTestCase):
+
+    def test_agent_rules_match_the_old_hardcoded_check(self):
+        rules = in_memory_rules(AGENTS)
+        for author, message in PARITY_CASES:
+            found = {a.slug for a in rules.agents(author, 'x@wu.example', message_trailers(message))}
+            expected = {slug for slug, name in AGENTS if _old_agent_matches(slug, name, author, message)}
+            self.assertEqual(found, expected, (author, message))
+
+    def test_bot_rules_match_the_old_bot_list(self):
+        rules = in_memory_rules()
+        for name, email, bot in (
+                ('dependabot[bot]', '49699333+dependabot[bot]@users.noreply.github.com', True),
+                ('Renovate Bot', 'bot@renovateapp.com', True),
+                ('GitHub Actions', 'github-actions@github.com', True),
+                ('Mr. Robot', 'x[bot]@example.com', True),
+                ('Method Man', '12345+methodman@users.noreply.github.com', False),
+                ('Inspectah Deck', 'deck@wu.example', False)):
+            self.assertEqual(rules.classify(name, email, []).kind, BOT if bot else OTHER, name)
+
+    def test_agent_beats_bot(self):
+        rules = in_memory_rules(AGENTS)
+        match = rules.classify('claude[bot]', '1+claude[bot]@users.noreply.github.com', [])
+        self.assertEqual(match.kind, AGENT)
+        self.assertEqual(match.rule.agent.slug, 'claude')
+
+    def test_matches_are_logged_with_the_rule_id(self):
+        rules = in_memory_rules(AGENTS)
+        with self.assertLogs('dbdb.core.utils.repositories.rules', level='DEBUG') as logs:
+            match = rules.classify('dependabot[bot]', 'd@x', [], sha='0123456789abcdef')
+        self.assertIn(f'CommitRule #{match.rule.id} (bot/author_name) matched 0123456789ab author=dependabot[bot]',
+                      logs.output[0])
+
+
+class CommitRuleModelTestCase(TestCase):
+
+    def setUp(self):
+        self.claude = _agent_options()['claude']
+
+    def _errors(self, **fields):
+        with self.assertRaises(ValidationError) as ctx:
+            CommitRule(**fields).full_clean()
+        return ctx.exception.message_dict
+
+    def test_validation(self):
+        self.assertIn('pattern', self._errors(kind='bot', target='author_name', pattern='[unclosed'))
+        self.assertIn('trailer_key', self._errors(kind='agent', agent=self.claude, target='trailer',
+                                                  trailer_key='co-(by', pattern='claude'))
+        self.assertIn('trailer_key', self._errors(kind='agent', agent=self.claude, target='trailer', pattern='x'))
+        self.assertIn('trailer_key', self._errors(kind='bot', target='author_name', trailer_key='x', pattern='x'))
+        self.assertIn('agent', self._errors(kind='agent', target='author_name', pattern='claude'))
+        self.assertIn('agent', self._errors(kind='bot', agent=self.claude, target='author_name', pattern='x'))
+        CommitRule(kind='agent', agent=self.claude, target='trailer', trailer_key='co-authored-by',
+                   pattern='claude').full_clean()   # valid
+
+    def test_seeded_bot_rules(self):
+        # Migration 0104 seeds the bot rules (the test database has no coding agents to seed)
+        self.assertEqual(CommitRule.objects.filter(kind=CommitRule.Kind.BOT).count(), len(bot_rule_specs()))
+
+    def test_fingerprint_follows_enabled_rule_changes(self):
+        before = CommitRules.load().fingerprint
+        rule = CommitRule.objects.filter(kind='bot').first()
+        rule.notes = 'Only a note'
+        rule.save()
+        self.assertEqual(CommitRules.load().fingerprint, before)
+        rule.pattern = 'cappadonna'
+        rule.save()
+        changed = CommitRules.load().fingerprint
+        self.assertNotEqual(changed, before)
+        rule.enabled = False
+        rule.save()
+        self.assertNotEqual(CommitRules.load().fingerprint, changed)
+
+    def test_invalid_rows_are_skipped_when_loading(self):
+        CommitRule.objects.create(kind='bot', target='author_name', pattern='[broken')   # bypasses clean()
+        with self.assertLogs('dbdb.core.utils.repositories.rules', level='WARNING'):
+            rules = CommitRules.load()
+        self.assertEqual(len(rules.bot_rules), len(bot_rule_specs()))
+
+
+class CommitRuleAdminTestCase(TestCase):
+    fixtures = ['adminuser.json']
+
+    def setUp(self):
+        self.client.force_login(get_user_model().objects.get(username='admin'))
+        self.options = _agent_options()
+        _seed_agent_rules({'claude': self.options['claude']})
+
+    def test_changelist_and_filters(self):
+        url = reverse('admin:core_commitrule_changelist')
+        self.assertEqual(self.client.get(url).status_code, 200)
+        for query, count in (({'kind__exact': 'bot'}, len(bot_rule_specs())),
+                             ({'kind__exact': 'agent'}, 5),
+                             ({'agent__id__exact': self.options['claude'].pk}, 5),
+                             ({'enabled__exact': '0'}, 0)):
+            response = self.client.get(url, query)
+            self.assertEqual(response.context['cl'].result_count, count, query)
+
+    def test_change_form_and_validation(self):
+        rule = CommitRule.objects.filter(kind='agent').first()
+        self.assertEqual(self.client.get(reverse('admin:core_commitrule_change', args=[rule.pk])).status_code, 200)
+        add = reverse('admin:core_commitrule_add')
+        self.assertEqual(self.client.get(add).status_code, 200)
+        form = {'kind': 'agent', 'target': 'author_name', 'pattern': '[bad', 'enabled': 'on', 'notes': ''}
+        response = self.client.post(add, form)
+        self.assertContains(response, 'Invalid regular expression')
+        self.assertContains(response, 'Coding Agent rules need an agent')
+        form.update(pattern=r'^ghostface$', agent=self.options['gemini'].pk)
+        self.assertEqual(self.client.post(add, form).status_code, 302)
+        self.assertTrue(CommitRule.objects.filter(pattern='^ghostface$', agent=self.options['gemini']).exists())
+
+
+class _RepoMixin:
+
+    def _repo(self, commits):
+        path = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, path, ignore_errors=True)
+        repo = git.Repo.init(path, initial_branch='main')
+        for when, name, email, message in commits:
+            stamp = f'@{int(when.timestamp())} +0000'
+            with repo.git.custom_environment(
+                    GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email, GIT_AUTHOR_DATE=stamp,
+                    GIT_COMMITTER_NAME=name, GIT_COMMITTER_EMAIL=email, GIT_COMMITTER_DATE=stamp):
+                repo.git.commit('--allow-empty', '-m', message)
+        return repo
+
+
+class ScannerTestCase(_RepoMixin, TestCase):
+    """The coding-agent scanners read the same CommitRules as activity collection."""
+
+    def setUp(self):
+        self.options = _agent_options()
+        _seed_agent_rules(self.options)
+        now = datetime.now(tz=UTC)
+        self.repo = self._repo([
+            (now - timedelta(days=30), 'RZA', 'rza@wu.example', 'Start'),
+            (now - timedelta(days=20), 'RZA', 'rza@wu.example', 'A\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>'),
+            (now - timedelta(days=10), 'GZA', 'gza@wu.example', 'B\n\nMade-with: Cursor'),
+            (now - timedelta(days=5), 'claude[bot]', '1+claude[bot]@users.noreply.github.com', 'C'),
+        ])
+        self.collector = GenericGitCollector()
+        self.collector._repo = self.repo
+
+    def test_stats_first_and_latest(self):
+        examined, stats = self.collector.get_coding_agent_stats()
+        self.assertEqual(examined, 4)
+        self.assertEqual({a.slug: v[0] for a, v in stats.items()}, {'claude': 2, 'cursor': 1})
+        first = self.collector.get_first_coding_agent_commit()
+        self.assertEqual(first[1], 'Claude')
+        latest = self.collector.get_coding_agent_commits('main')
+        self.assertEqual(latest[self.options['claude']], self.repo.head.commit.hexsha)
+
+    def test_disabled_rules_stop_matching(self):
+        CommitRule.objects.filter(agent=self.options['cursor']).update(enabled=False)
+        _, stats = self.collector.get_coding_agent_stats()
+        self.assertEqual({a.slug for a in stats}, {'claude'})
+
+
+class CheckCommitRulesCommandTestCase(_RepoMixin, TestCase):
+    fixtures = ['adminuser.json']
+
+    def setUp(self):
+        self.options = _agent_options()
+
+    def test_seed_missing_only_fills_gaps(self):
+        _seed_agent_rules({'claude': self.options['claude']})
+        out = io.StringIO()
+        call_command('check_commit_rules', '--seed-missing', stdout=out)
+        self.assertEqual(CommitRule.objects.filter(kind='agent').count(), 5 * len(AGENTS))
+        self.assertNotIn('Created default rules for Claude', out.getvalue())
+        self.assertIn('Created default rules for Gemini', out.getvalue())
+        self.assertEqual(CommitRule.objects.filter(kind='bot').count(), len(bot_rule_specs()))   # already there
+
+    def test_report_for_one_repo(self):
+        _seed_agent_rules(self.options)
+        admin = get_user_model().objects.get(username='admin')
+        system = System.objects.create(name='Shaolin DB', slug='shaolin-db')
+        citation = CitationUrl.objects.create(url='https://github.com/wu-tang/shaolin')
+        RepositoryInfo.objects.create(sourcerepo_url=citation)
+        SystemVersion.objects.create(system=system, is_current=True, approved=True, creator=admin,
+                                     sourcerepo_url=citation)
+        now = datetime.now(tz=UTC)
+        repo = self._repo([
+            (now - timedelta(days=3), 'RZA', 'rza@wu.example', 'A\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>'),
+            (now - timedelta(days=2), 'dependabot[bot]', 'd[bot]@users.noreply.github.com', 'Bump'),
+            (now - timedelta(days=1), 'GZA', 'gza@wu.example', 'By hand'),
+        ])
+        collector = mock.Mock(_repo=repo)
+        out = io.StringIO()
+        with mock.patch('dbdb.core.management.commands.check_commit_rules.get_collector', return_value=collector):
+            call_command('check_commit_rules', 'shaolin-db', '--verbose', stdout=out)
+        text = out.getvalue()
+        collector.clone_url.assert_called_once_with('https://github.com/wu-tang/shaolin', pull=False)
+        self.assertIn('3 commits: Other=1  Coding Agent=1  Bot=1', text)
+        noreply_rule = CommitRule.objects.get(agent=self.options['claude'], pattern__contains='noreply')
+        self.assertIn(f'agent  rule #{noreply_rule.pk}  RZA <rza@wu.example>', text)
+        self.assertRegex(text, rf'#{noreply_rule.pk}\s+agent\s+claude\s+trailer\s+1\s+1')

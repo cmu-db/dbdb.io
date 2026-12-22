@@ -10,7 +10,7 @@ from django.contrib.flatpages.models import FlatPage
 from django.contrib.postgres.forms import SimpleArrayField
 from django.db.models import Count
 from django.urls import reverse
-from django.utils.html import format_html
+from django.utils.html import format_html, format_html_join
 
 # local imports
 from .models import *
@@ -643,15 +643,36 @@ class RepositorySnapshotInline(admin.TabularInline):
 
 @admin.register(RepositoryInfo)
 class RepositoryInfoAdmin(CitationUrlAutocompleteMixin, admin.ModelAdmin):
-    list_display = ('sourcerepo_url', 'enabled', 'sourcerepo_url__url', 'last_snapshot', 'snapshot_count', 'current__last_commit_timestamp', 'modified')
-    list_filter = ('enabled', 'last_snapshot', 'modified')
-    readonly_fields = ('created', 'modified', 'last_snapshot', 'current')
+    list_display = ('sourcerepo_url', 'enabled', 'sourcerepo_url__url', 'last_snapshot', 'snapshot_count',
+                    'current__last_commit_timestamp', 'activity_level', 'activity_percentile',
+                    'commits_last_90d', 'agent_commits_last_year', 'modified')
+    list_filter = ('enabled', 'activity_level', 'last_snapshot', 'modified')
+    readonly_fields = ('created', 'modified', 'last_snapshot', 'current',
+                       'activity_updated', 'activity_branch', 'activity_rules_hash', 'commits_last_90d',
+                       'commits_last_year', 'agent_commits_last_year', 'authors_last_year',
+                       'activity_score', 'activity_percentile', 'activity_level', 'recent_activity')
     search_fields = ('sourcerepo_url__url',)
     inlines = [RepositorySnapshotInline]
+
+    # Weeks of git activity shown on the change page
+    RECENT_ACTIVITY_WEEKS = 12
 
     @admin.display(description='snapshots')
     def snapshot_count(self, obj):
         return obj.snapshots.count()
+
+    @admin.display(description='Recent activity')
+    def recent_activity(self, obj):
+        """The most recent weeks of git activity (weeks without commits are not stored)."""
+        rows = list(obj.activity.order_by('-week')[:self.RECENT_ACTIVITY_WEEKS])
+        if not rows:
+            return '—'
+        return format_html(
+            '<table><thead><tr><th>Week of</th><th>Commits</th><th>Coding Agent</th><th>Bot</th>'
+            '<th>Authors</th></tr></thead><tbody>{}</tbody></table>',
+            format_html_join('', '<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>',
+                             ((r.week, r.commits, r.agent_commits, r.bot_commits, r.authors) for r in rows)),
+        )
 
     @admin.action(description='Disable Repository')
     def disable_repository(self, request, queryset):
@@ -659,6 +680,45 @@ class RepositoryInfoAdmin(CitationUrlAutocompleteMixin, admin.ModelAdmin):
         self.message_user(request, f"Disabled {updated} repository info(s).")
 
     actions = ['disable_repository']
+
+
+@admin.register(RepositoryActivity)
+class RepositoryActivityAdmin(admin.ModelAdmin):
+    """Weekly git activity rows. Written by `collect_repo_info --activity`, so read-only here;
+    deleting rows is allowed (the next run rewrites recent weeks, a branch change rewrites all)."""
+    list_display = ('repo_url', 'week', 'commits', 'agent_commits', 'bot_commits', 'authors', 'created')
+    list_select_related = ('repo__sourcerepo_url',)
+    list_filter = ('repo__activity_level', 'week')
+    search_fields = ('repo__sourcerepo_url__url',)
+    date_hierarchy = 'week'
+    ordering = ('-week', 'repo')
+    readonly_fields = ('repo', 'week', 'commits', 'agent_commits', 'bot_commits', 'authors', 'created')
+
+    @admin.display(description='Repository', ordering='repo__sourcerepo_url__url')
+    def repo_url(self, obj):
+        return obj.repo.sourcerepo_url.url
+
+    def has_add_permission(self, request):
+        return False
+
+
+@admin.register(CommitRule)
+class CommitRuleAdmin(admin.ModelAdmin):
+    """Rules that split commits into Coding Agent / Bot / Other (dbdb/core/utils/repositories/rules.py).
+
+    Changing the enabled rules makes the next `collect_repo_info --activity` run
+    rebuild every repo's stored weeks. Try a change on one repo first with
+    `manage.py check_commit_rules <system-slug>`, which prints hits per rule id.
+    """
+    list_display = ('id', 'kind', 'agent', 'target', 'trailer_key', 'pattern', 'enabled', 'updated')
+    list_display_links = ('id', 'pattern')
+    list_editable = ('enabled',)
+    list_filter = ('kind', 'agent', 'target', 'enabled')
+    list_select_related = ('agent',)
+    search_fields = ('pattern', 'trailer_key', 'notes', 'agent__name')
+    ordering = ('kind', 'agent__name', 'id')
+    readonly_fields = ('created', 'updated')
+    fields = ('kind', 'agent', 'target', 'trailer_key', 'pattern', 'enabled', 'notes', 'created', 'updated')
 
 
 @admin.register(RepositorySnapshot)
@@ -691,11 +751,11 @@ class RepositorySnapshotAdmin(admin.ModelAdmin):
 # ── Custom section ────────────────────────────────────────────────────────────
 # Django admin groups by app_label, so "URL Management" models would normally
 # appear under "Core".  We swap admin.site's class for a subclass that extracts
-# those two models and re-injects them as a separate virtual section on the
+# the models in _URL_MGMT_MODELS and re-injects them as a separate virtual section on the
 # index page.  Existing registrations are untouched because we change the class
 # on the live instance rather than creating a fresh AdminSite.
 
-_URL_MGMT_MODELS = frozenset({'CitationUrl', 'RepositoryInfo', 'RepositorySnapshot'})
+_URL_MGMT_MODELS = frozenset({'CitationUrl', 'CommitRule', 'RepositoryActivity', 'RepositoryInfo', 'RepositorySnapshot'})
 
 
 class _DBDBAdminSite(admin.AdminSite):

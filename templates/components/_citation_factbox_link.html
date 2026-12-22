@@ -1,14 +1,15 @@
 {% comment %}
 citation_factbox_link tag (dbdb/core/templatetags/citations.py): a URL fact in the sidebar
-factbox of system_view.html / organization_view.html. SPAM URLs are crossed out; DEAD/SPAM
+factbox of system_view.html / organization_view.html. The label is shortened and the icon
+picked by dbdb/core/utils/urls.py (factbox_url); the full URL is in the title. SPAM URLs are crossed out; DEAD/SPAM
 URLs get a status box (components/_citation_status.html, no archive link) before the footnote.
 The full Citations list uses components/_citation_link.html instead.
 {% endcomment %}
 {% spaceless %}
 {% if c.status == Status.SPAM %}
-    <span class="text-muted text-decoration-line-through" title="Disabled URL because it was flagged as spam">{% if icon %}<i class="{{ icon }}"></i>{% endif %}{{ label }}</span>
+    <span class="text-muted text-decoration-line-through" title="Disabled URL because it was flagged as spam: {{ c.display_url }}">{% if icon %}<i class="{{ icon }}"></i>{% endif %}{{ label }}</span>
 {% else %}
-    <a href="{{ c.url }}" target="{{ target }}">{% if icon %}<i class="{{ icon }}"></i>{% endif %}{{ label }}</a>
+    <a href="{{ c.url }}" target="{{ target }}" title="{{ c.display_url }}">{% if icon %}<i class="{{ icon }}"></i>{% endif %}{{ label }}</a>
 {% endif %}
 {% include "components/_citation_status.html" with archive=False %}
 {% endspaceless %}

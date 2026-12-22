@@ -56,6 +56,17 @@ def generate_searchtext(ver : SystemVersion):
         if sf.description: words.append(sf.description)
     words += [ver.description]
 
+    # Logo iconography (e.g. "elephant", "Mammal") and its generated description,
+    # so a search like "bird" or "feather" finds systems by what their logo shows
+    logo = ver.logo
+    if logo:
+        if logo.mascot:
+            words.append(logo.mascot)
+        if logo.mascot_category:
+            words.append(logo.mascot_category.name)
+        if logo.description:
+            words.append(logo.description)
+
     # Automatically add different variations of the name for better searching
     names = [ver.system.name] + ver.former_names
 

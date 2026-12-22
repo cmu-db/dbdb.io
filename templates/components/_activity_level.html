@@ -1,0 +1,10 @@
+{% comment %}
+Source repo activity level label (High / Medium / Low / Inactive), rendered by the
+{% activity_level %} tag in dbdb/core/templatetags/activity.py. Used in the
+system factbox, the activity page summary and the browse "Source Repo Activity" column.
+Colors are the .activity-level-* classes in static/core/css/style.css.
+{% endcomment %}{% spaceless %}
+{% if level %}
+{% if url %}<a href="{{ url }}" class="activity-level-link">{% endif %}<span class="activity-level activity-level-{{ slug }} px-1"{% if title %} title="{{ title }}"{% endif %}>{{ level }}</span>{% if url %}</a>{% endif %}
+{% endif %}
+{% endspaceless %}

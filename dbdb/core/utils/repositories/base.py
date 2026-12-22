@@ -14,61 +14,6 @@ from typing import ClassVar
 import requests
 from django.conf import settings
 
-# Trailer keys recognised as agent-attribution signals in commit messages.
-# The regex captures the value after the colon on each matching line so we
-# can search only those values rather than free-form message prose.
-# Covers patterns used by: Claude Code, GitHub Copilot, Cursor, Aider,
-# Devin, Windsurf/Codeium, and generic AI tooling.
-# NOTE: Signed-off-by is intentionally excluded — it is used by thousands of
-# human contributors as a DCO sign-off and produces too many false positives.
-# Modern Aider uses Co-authored-by instead.
-_AGENT_TRAILER_RE = re.compile(
-    r'^(?:'
-    r'co-authored?-by'           # Co-authored-by / Co-author-by  (Claude Code, Copilot, Cursor …)
-    r'|made-with'                # Made-with  (Cursor, generic)
-    r'|generated-(?:by|with)'   # Generated-by / Generated-with
-    r'|powered-by'               # Powered-by  (some tools)
-    r'|ai-author'                # AI-Author
-    r')\s*:(.+)$',
-    re.IGNORECASE | re.MULTILINE,
-)
-
-
-_EMAIL_RE = re.compile(r'<[^@]+@([^>]+)>')
-_BOT_EMAIL_RE = re.compile(r'noreply|no-reply|\[bot\]', re.IGNORECASE)
-
-
-def _agent_matches_trailers(trailer_values: list[str], pattern: re.Pattern, ids: set[str]) -> bool:
-    """Return True if any trailer value matches the agent.
-
-    For 'Name <email>' values three checks are tried in order:
-      1. Name (before '<') is in the agent's exact identity set — rejects human
-         names like 'Claude Devarenne <claude.devarenne@gmail.com>'.
-      2. Email domain (after '@') matches the word-boundary pattern — catches
-         addresses like noreply@claude.ai.
-      3. Email is bot-style (noreply / no-reply / [bot]) AND the word-boundary
-         pattern matches the name — handles versioned model names like
-         'Claude Opus 4.8 <noreply@anthropic.com>' while still rejecting
-         'Claude Devarenne <claude.devarenne@gmail.com>' (non-bot email).
-    Bare values (no angle-bracket email) use the word-boundary pattern directly.
-    """
-    for val in trailer_values:
-        val = val.strip()
-        if '<' in val:
-            name = val[:val.index('<')].strip().lower()
-            if name in ids:
-                return True
-            m = _EMAIL_RE.search(val)
-            if m:
-                if pattern.search(m.group(1)):
-                    return True
-                if _BOT_EMAIL_RE.search(m.group(0)) and pattern.search(name):
-                    return True
-        elif pattern.search(val):
-            return True
-    return False
-
-
 @dataclass
 class SnapshotData:
     """
@@ -458,6 +403,13 @@ class RepoCollector(ABC):
         url = re.sub(r'^git@([^:]+):(.+?)(?:\.git)?$', r'https://\1/\2', url)
         return url.rstrip('/')
 
+    @staticmethod
+    def _commit_agents(rules, commit) -> dict:
+        """{agent: rule} for the coding agents the CommitRules credit a gitpython commit to."""
+        from dbdb.core.utils.repositories.rules import message_trailers
+        return rules.agents(commit.author.name or '', commit.author.email or '',
+                            message_trailers(commit.message), commit.hexsha)
+
     def get_coding_agent_commits(
         self,
         branch: str | None = None,
@@ -466,12 +418,9 @@ class RepoCollector(ABC):
     ) -> 'dict[AttributeOption, str]':
         """Scan commits for AI coding-agent co-authorship and return latest hits.
 
-        Checks two things per commit:
-          1. Trailer values (Co-authored-by, Made-with, Generated-by/with, Powered-by,
-             AI-Author) — matched with word-boundary patterns against the slug.
-          2. The commit author name — checked against an exact set of known agent
-             identities (slug, display name, and [bot] variants) to avoid false
-             positives from human first names that happen to share a name with an agent.
+        A commit counts for an agent when one of that agent's enabled Coding
+        Agent CommitRules matches its author or trailers (see
+        dbdb/core/utils/repositories/rules.py; the rules are edited in the admin).
 
         Args:
             branch: If given, commits reachable from that branch are scanned.
@@ -485,34 +434,11 @@ class RepoCollector(ABC):
             that agent appears as author or co-author.  Agents with no matching
             commit are omitted.
         """
-        from dbdb.core.models import AttributeOption
+        from dbdb.core.utils.repositories.rules import CommitRules
 
-        agents = list(
-            AttributeOption.objects
-            .filter(attribute__slug='agent')
-            .select_related('attribute')
-        )
-        if not agents:
+        rules = CommitRules.load()
+        if not rules.agent_rules:
             return {}
-
-        # Word-boundary patterns for trailer matching — prevents "openGemini"
-        # or "GruffGemini" from matching the "gemini" slug.
-        agent_patterns: dict = {
-            agent: re.compile(r'\b' + re.escape(agent.slug) + r'\b', re.IGNORECASE)
-            for agent in agents
-        }
-
-        # Exact identity sets for author-name matching — prevents human names
-        # like "Claude Warren" from matching the "claude" slug.
-        agent_ids: dict = {
-            agent: {
-                agent.slug.lower(),
-                agent.name.lower(),
-                agent.slug.lower() + '[bot]',
-                agent.slug.lower() + ' [bot]',
-            }
-            for agent in agents
-        }
 
         fallback = '--all' if all_branches else 'HEAD'
         if branch:
@@ -542,13 +468,7 @@ class RepoCollector(ABC):
         best: dict = {}
 
         for commit in self._repo.iter_commits(rev):
-            trailer_values = _AGENT_TRAILER_RE.findall(commit.message)
-            author_lower = commit.author.name.strip().lower()
-
-            for agent, pattern in agent_patterns.items():
-                ids = agent_ids[agent]
-                if author_lower not in ids and not _agent_matches_trailers(trailer_values, pattern, ids):
-                    continue
+            for agent in self._commit_agents(rules, commit):
                 date = commit.committed_date
                 if agent not in best or date > best[agent][0]:
                     best[agent] = (date, commit.hexsha)
@@ -566,8 +486,7 @@ class RepoCollector(ABC):
     ) -> 'tuple[datetime, str, str] | None':
         """Return the earliest agent commit across all refs as (datetime, agent_name, hexsha).
 
-        Uses the same two-path matching as get_coding_agent_commits(): word-boundary
-        trailer matching and exact author-name identity checking.
+        Uses the same CommitRules as get_coding_agent_commits().
 
         Args:
             since: If given, commits older than this date are not traversed.
@@ -576,29 +495,11 @@ class RepoCollector(ABC):
             (timestamp, agent_name, commit_hexsha) for the earliest matching commit,
             or None if no agent commits are found.
         """
-        from dbdb.core.models import AttributeOption
+        from dbdb.core.utils.repositories.rules import CommitRules
 
-        agents = list(
-            AttributeOption.objects
-            .filter(attribute__slug='agent')
-            .select_related('attribute')
-        )
-        if not agents:
+        rules = CommitRules.load()
+        if not rules.agent_rules:
             return None
-
-        agent_patterns = {
-            agent: re.compile(r'\b' + re.escape(agent.slug) + r'\b', re.IGNORECASE)
-            for agent in agents
-        }
-        agent_ids: dict = {
-            agent: {
-                agent.slug.lower(),
-                agent.name.lower(),
-                agent.slug.lower() + '[bot]',
-                agent.slug.lower() + ' [bot]',
-            }
-            for agent in agents
-        }
 
         iter_kwargs: dict = {}
         if since is not None:
@@ -608,14 +509,10 @@ class RepoCollector(ABC):
         earliest: tuple[int, str, str] | None = None
 
         for commit in self._repo.iter_commits('HEAD', **iter_kwargs):
-            trailer_values = _AGENT_TRAILER_RE.findall(commit.message)
-            author_lower = commit.author.name.strip().lower()
-            for agent, pattern in agent_patterns.items():
-                ids = agent_ids[agent]
-                if author_lower in ids or _agent_matches_trailers(trailer_values, pattern, ids):
-                    if earliest is None or commit.committed_date < earliest[0]:
-                        earliest = (commit.committed_date, agent.name, commit.hexsha)
-                    break
+            for agent in self._commit_agents(rules, commit):
+                if earliest is None or commit.committed_date < earliest[0]:
+                    earliest = (commit.committed_date, agent.name, commit.hexsha)
+                break
 
         if earliest is None:
             return None
@@ -633,29 +530,11 @@ class RepoCollector(ABC):
         Args:
             since: If given, commits older than this date are not traversed.
         """
-        from dbdb.core.models import AttributeOption
+        from dbdb.core.utils.repositories.rules import CommitRules
 
-        agents = list(
-            AttributeOption.objects
-            .filter(attribute__slug='agent')
-            .select_related('attribute')
-        )
-        if not agents:
+        rules = CommitRules.load()
+        if not rules.agent_rules:
             return 0, {}
-
-        agent_patterns = {
-            agent: re.compile(r'\b' + re.escape(agent.slug) + r'\b', re.IGNORECASE)
-            for agent in agents
-        }
-        agent_ids: dict = {
-            agent: {
-                agent.slug.lower(),
-                agent.name.lower(),
-                agent.slug.lower() + '[bot]',
-                agent.slug.lower() + ' [bot]',
-            }
-            for agent in agents
-        }
 
         iter_kwargs: dict = {}
         if since is not None:
@@ -667,12 +546,7 @@ class RepoCollector(ABC):
 
         for commit in self._repo.iter_commits('HEAD', **iter_kwargs):
             examined += 1
-            trailer_values = _AGENT_TRAILER_RE.findall(commit.message)
-            author_lower = commit.author.name.strip().lower()
-            for agent, pattern in agent_patterns.items():
-                ids = agent_ids[agent]
-                if author_lower not in ids and not _agent_matches_trailers(trailer_values, pattern, ids):
-                    continue
+            for agent in self._commit_agents(rules, commit):
                 if agent not in stats:
                     stats[agent] = [1, commit.committed_date, commit.hexsha]
                 else:

@@ -6,6 +6,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from dbdb.core.models import CitationUrl, Organization, SystemVersion
+from dbdb.core.utils.urls import factbox_url
 
 Status = CitationUrl.Status
 ARCHIVE = 'web.archive.org'
@@ -113,3 +114,87 @@ class FactboxCitationStatusTestCase(TestCase):
         self.assertIn('fa-brands fa-linkedin', linkedin)
         self.assertIn('Dead', linkedin)
         self.assertNotIn(ARCHIVE, linkedin)
+
+
+class FactboxUrlTestCase(TestCase):
+    """dbdb.core.utils.urls.factbox_url: shortened labels and icons per URL kind."""
+
+    def test_website_strips_scheme_and_trailing_slash(self):
+        self.assertEqual(factbox_url('https://www.wutang.example.com/', 'website'),
+                         ('www.wutang.example.com', 'fa-solid fa-globe'))
+        self.assertEqual(factbox_url('http://wutang.example.com/36/chambers/', 'website')[0],
+                         'wutang.example.com/36/chambers')
+
+    def test_source_brand_hosts(self):
+        self.assertEqual(factbox_url('https://github.com/wu-tang/clan', 'source'),
+                         ('/wu-tang/clan', 'fa-brands fa-github'))
+        self.assertEqual(factbox_url('https://gitlab.com/rza/chambers/', 'source'),
+                         ('/rza/chambers', 'fa-brands fa-gitlab'))
+        self.assertEqual(factbox_url('https://bitbucket.org/gza/liquid-swords', 'source'),
+                         ('/gza/liquid-swords', 'fa-brands fa-bitbucket'))
+
+    def test_source_other_host(self):
+        self.assertEqual(factbox_url('https://sourceforge.net/projects/method/', 'source'),
+                         ('sourceforge.net/projects/method', 'fa-solid fa-code'))
+
+    def test_docs_and_blog_icons(self):
+        self.assertEqual(factbox_url('https://docs.wutang.example.com/', 'docs'),
+                         ('docs.wutang.example.com', 'fa-solid fa-book'))
+        self.assertEqual(factbox_url('https://blog.wutang.example.com/', 'blog'),
+                         ('blog.wutang.example.com', 'fa-solid fa-blog'))
+
+    def test_crunchbase(self):
+        self.assertEqual(factbox_url('https://www.crunchbase.com/organization/wu-tang-financial', 'crunchbase'),
+                         ('/organization/wu-tang-financial', 'fa-solid fa-sack-dollar'))
+
+    def test_linkedin_and_twitter(self):
+        self.assertEqual(factbox_url('https://www.linkedin.com/company/shaolin/', 'linkedin'),
+                         ('/company/shaolin', 'fa-brands fa-linkedin'))
+        self.assertEqual(factbox_url('https://x.com/@raekwon', 'twitter'),
+                         ('@raekwon', 'fa-brands fa-twitter'))
+
+    def test_wikipedia_english_title(self):
+        self.assertEqual(factbox_url('https://en.wikipedia.org/wiki/Wu-Tang_Clan', 'wikipedia'),
+                         ('Wu-Tang Clan', 'fa-brands fa-wikipedia-w'))
+        self.assertEqual(factbox_url('https://en.wikipedia.org/wiki/Method_Man_%28rapper%29', 'wikipedia')[0],
+                         'Method Man (rapper)')
+        self.assertEqual(factbox_url('https://en.m.wikipedia.org/wiki/Wu-Tang_Clan#Solo_careers', 'wikipedia')[0],
+                         'Wu-Tang Clan § Solo careers')
+
+    def test_wikipedia_other_language(self):
+        self.assertEqual(factbox_url('https://fr.wikipedia.org/wiki/Base_de_donn%C3%A9es', 'wikipedia')[0],
+                         'fr:Base de données')
+
+    def test_wikipedia_non_wikipedia_url_falls_back(self):
+        self.assertEqual(factbox_url('https://www.wutang.example.com/history', 'wikipedia'),
+                         ('www.wutang.example.com/history', 'fa-brands fa-wikipedia-w'))
+
+    def test_brand_shortcuts_need_matching_host(self):
+        # A non-Crunchbase URL in the crunchbase field keeps its host
+        self.assertEqual(factbox_url('https://wutang.example.com/organization/x', 'crunchbase')[0],
+                         'wutang.example.com/organization/x')
+
+
+class FactboxShortUrlPageTestCase(TestCase):
+
+    fixtures = ['adminuser.json', 'core_features.json', 'core_attributes.json', 'core_system.json']
+
+    def test_system_factbox_short_urls(self):
+        src = CitationUrl.objects.create(url='https://github.com/wu-tang/clan', status=Status.VALID)
+        wiki = CitationUrl.objects.create(url='https://en.wikipedia.org/wiki/Wu-Tang_Clan', status=Status.VALID)
+        sv = SystemVersion.objects.get(system__slug='sqlite', is_current=True)
+        SystemVersion.objects.filter(pk=sv.pk).update(sourcerepo_url=src, wikipedia_url=wiki)
+        html = self.client.get(reverse('system', args=['sqlite'])).content.decode()
+
+        source = _fact(html, 'Source Code')
+        self.assertIn('<i class="fa-brands fa-github"></i>/wu-tang/clan</a>', source)
+        self.assertIn('title="https://github.com/wu-tang/clan"', source)
+        self.assertIn('<i class="fa-brands fa-wikipedia-w"></i>Wu-Tang Clan</a>', _fact(html, 'Wikipedia'))
+
+    def test_organization_factbox_short_urls(self):
+        cb = CitationUrl.objects.create(url='https://www.crunchbase.com/organization/shaolin', status=Status.VALID)
+        site = CitationUrl.objects.create(url='https://shaolin.example.com/', status=Status.VALID)
+        Organization.objects.create(name='Shaolin', slug='shaolin', url=site, crunchbase_url=cb)
+        html = self.client.get(reverse('organization', args=['shaolin'])).content.decode()
+        self.assertIn('<i class="fa-solid fa-sack-dollar"></i>/organization/shaolin</a>', _fact(html, 'Crunchbase'))
+        self.assertIn('<i class="fa-solid fa-globe"></i>shaolin.example.com</a>', _fact(html, 'Website'))
