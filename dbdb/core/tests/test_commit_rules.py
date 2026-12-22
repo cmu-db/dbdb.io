@@ -1,4 +1,5 @@
 """CommitRules: matching, defaults (parity with the old hardcoded checks), model, admin, command, scanners."""
+import importlib
 import io
 import re
 import shutil
@@ -7,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from unittest import mock
 
 import git
+from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
@@ -20,6 +22,12 @@ from dbdb.core.utils.repositories.generic import GenericGitCollector
 from dbdb.core.utils.repositories.rules import (
     AGENT, BOT, OTHER, CommitRules, Rule, agent_rule_specs, bot_rule_specs, message_trailers,
 )
+
+# Migration 0104 starts with a digit, so import it by path
+_m0104 = importlib.import_module('dbdb.core.migrations.0104_repository_activity')
+
+# Bot rules the migration seeds: the defaults plus its extra bot rules
+SEEDED_BOTS = len(bot_rule_specs()) + sum(1 for slug, spec in _m0104._EXTRA_RULES if slug is None)
 
 AGENTS = [('aider', 'Aider'), ('claude', 'Claude'), ('codex', 'Codex'),
           ('copilot', 'Copilot'), ('cursor', 'Cursor'), ('gemini', 'Gemini')]
@@ -164,8 +172,36 @@ class CommitRuleModelTestCase(TestCase):
                    pattern='claude').full_clean()   # valid
 
     def test_seeded_bot_rules(self):
-        # Migration 0104 seeds the bot rules (the test database has no coding agents to seed)
-        self.assertEqual(CommitRule.objects.filter(kind=CommitRule.Kind.BOT).count(), len(bot_rule_specs()))
+        # Migration 0104 seeds the default bot rules plus its extra bot rules
+        # (the test database has no 'agent' Attribute, so no coding agents or their rules)
+        self.assertEqual(CommitRule.objects.filter(kind=CommitRule.Kind.BOT).count(), SEEDED_BOTS)
+        self.assertTrue(CommitRule.objects.filter(pattern=r'^flakyclaw@pingcap\.com$', kind='bot').exists())
+
+    def test_migration_adds_new_agents_with_rules(self):
+        # Re-run 0104's data steps now that the 'agent' Attribute exists, as on a real database
+        CommitRule.objects.all().delete()
+        _m0104.add_coding_agents(apps, None)
+        _m0104.add_coding_agents(apps, None)    # idempotent
+        new = AttributeOption.objects.filter(attribute__slug='agent', slug__in=[a[0] for a in _m0104._NEW_AGENTS])
+        self.assertEqual(new.count(), len(_m0104._NEW_AGENTS))
+        self.assertTrue(all(option.icon.startswith('fa-') for option in new))
+        _m0104.seed_commit_rules(apps, None)
+        rules = CommitRules.load()
+        cases = [
+            ('Ghostface', 'g@x', [('Co-authored-by', 'Mistral Vibe <vibe@mistral.ai>')], 'mistral-vibe'),
+            ('Ghostface', 'g@x', [('Co-authored-by', 'Vibe Nuage Agent <vibe@mistral.ai>')], 'mistral-vibe'),
+            ('Raekwon', 'r@x', [('Co-authored-by', 'TRAE CLI <traecli@bytedance.com>')], 'trae'),
+            ('Raekwon', 'r@x', [('Amp-Thread-ID', 'https://ampcode.com/threads/T-1')], 'amp'),
+            ('Devin AI', 'devin@example.com', [], 'devin'),
+            ('Method Man', 'm@x', [('Co-authored-by', 'Isaac <no-reply@databricks.com>')], 'isaac'),
+            ('Method Man', 'm@x', [('Generated-by', 'Kiro CLI')], 'kiro'),
+            ('Method Man', 'm@x', [('Co-authored-by', 'Junie <junie@jetbrains.com>')], 'junie'),
+        ]
+        for name, email, trailers, slug in cases:
+            match = rules.classify(name, email, trailers)
+            self.assertEqual((match.kind, match.rule.agent.slug), (AGENT, slug), (name, trailers))
+        self.assertEqual(rules.classify('flaky-claw', 'flakyclaw@pingcap.com', []).kind, BOT)
+        self.assertEqual(rules.classify('Isaac Hayes', 'isaac@example.com', []).kind, OTHER)
 
     def test_fingerprint_follows_enabled_rule_changes(self):
         before = CommitRules.load().fingerprint
@@ -185,7 +221,7 @@ class CommitRuleModelTestCase(TestCase):
         CommitRule.objects.create(kind='bot', target='author_name', pattern='[broken')   # bypasses clean()
         with self.assertLogs('dbdb.core.utils.repositories.rules', level='WARNING'):
             rules = CommitRules.load()
-        self.assertEqual(len(rules.bot_rules), len(bot_rule_specs()))
+        self.assertEqual(len(rules.bot_rules), SEEDED_BOTS)
 
 
 class CommitRuleAdminTestCase(TestCase):
@@ -199,7 +235,7 @@ class CommitRuleAdminTestCase(TestCase):
     def test_changelist_and_filters(self):
         url = reverse('admin:core_commitrule_changelist')
         self.assertEqual(self.client.get(url).status_code, 200)
-        for query, count in (({'kind__exact': 'bot'}, len(bot_rule_specs())),
+        for query, count in (({'kind__exact': 'bot'}, SEEDED_BOTS),
                              ({'kind__exact': 'agent'}, 5),
                              ({'agent__id__exact': self.options['claude'].pk}, 5),
                              ({'enabled__exact': '0'}, 0)):
@@ -279,7 +315,7 @@ class CheckCommitRulesCommandTestCase(_RepoMixin, TestCase):
         self.assertEqual(CommitRule.objects.filter(kind='agent').count(), 5 * len(AGENTS))
         self.assertNotIn('Created default rules for Claude', out.getvalue())
         self.assertIn('Created default rules for Gemini', out.getvalue())
-        self.assertEqual(CommitRule.objects.filter(kind='bot').count(), len(bot_rule_specs()))   # already there
+        self.assertEqual(CommitRule.objects.filter(kind='bot').count(), SEEDED_BOTS)   # already there
 
     def test_report_for_one_repo(self):
         _seed_agent_rules(self.options)

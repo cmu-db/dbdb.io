@@ -35,12 +35,66 @@ def _agent_specs(slug, name):
     ]
 
 
+# Coding agents found in 2026 commits of the tracked repositories that weren't
+# yet options of the 'agent' Attribute: (slug, name, icon, url, description).
+_NEW_AGENTS = [
+    ('amp', 'Amp', 'fa-solid fa-bolt', 'https://ampcode.com/', ''),
+    ('codebuff', 'Codebuff', 'fa-solid fa-dumbbell', 'https://www.codebuff.com/', ''),
+    ('coderabbit', 'CodeRabbit', 'fa-solid fa-carrot', 'https://www.coderabbit.ai/', ''),
+    ('devin', 'Devin', 'fa-solid fa-user-gear', 'https://devin.ai/', ''),
+    ('isaac', 'Isaac', 'fa-solid fa-layer-group', '',
+     "Databricks' coding agent, credited as `Isaac <no-reply@databricks.com>`."),
+    ('junie', 'Junie', 'fa-solid fa-j', 'https://www.jetbrains.com/junie/', 'JetBrains coding agent.'),
+    ('kiro', 'Kiro', 'fa-solid fa-ghost', 'https://kiro.dev/', ''),
+    ('mistral-vibe', 'Mistral Vibe', 'fa-solid fa-wind', 'https://mistral.ai/', 'Mistral AI coding agent.'),
+    ('opencode', 'OpenCode', 'fa-solid fa-terminal', 'https://opencode.ai/', ''),
+    ('trae', 'TRAE', 'fa-solid fa-t', 'https://www.trae.ai/', 'ByteDance coding agent.'),
+]
+
+# Rules beyond the defaults, for identities the default specs miss: (agent slug or None for a bot rule, spec)
+_EXTRA_RULES = [
+    ('amp', {'kind': 'agent', 'target': 'trailer', 'trailer_key': r'amp-thread(?:-id)?',
+             'pattern': r'ampcode\.com', 'notes': "Amp thread link trailer"}),
+    ('devin', {'kind': 'agent', 'target': 'author_name', 'trailer_key': '',
+               'pattern': r'^devin ai$', 'notes': "Devin committing as 'Devin AI'"}),
+    ('devin', {'kind': 'agent', 'target': 'author_email', 'trailer_key': '',
+               'pattern': r'devin-ai-integration', 'notes': "Devin's GitHub App email"}),
+    ('mistral-vibe', {'kind': 'agent', 'target': 'trailer', 'trailer_key': _TRAILER_KEY,
+                      'pattern': r'<vibe@mistral\.ai>', 'notes': "Any trailer name with the Vibe email"}),
+    ('mistral-vibe', {'kind': 'agent', 'target': 'author_email', 'trailer_key': '',
+                      'pattern': r'^vibe@mistral\.ai$', 'notes': "Commit author is Vibe"}),
+    ('trae', {'kind': 'agent', 'target': 'trailer', 'trailer_key': _TRAILER_KEY,
+              'pattern': r'<traecli@bytedance\.com>|^trae cli\b', 'notes': "TRAE CLI"}),
+    (None, {'kind': 'bot', 'target': 'author_email', 'trailer_key': '',
+            'pattern': r'^flakyclaw@pingcap\.com$', 'notes': "TiDB flaky-test fixer (flaky-claw)"}),
+]
+
+
+def add_coding_agents(apps, schema_editor):
+    """Add the _NEW_AGENTS options (when the 'agent' Attribute exists; fixtures create it in tests)."""
+    Attribute = apps.get_model('core', 'Attribute')
+    AttributeOption = apps.get_model('core', 'AttributeOption')
+    attribute = Attribute.objects.filter(slug='agent').first()
+    if attribute is None:
+        return
+    for slug, name, icon, url, description in _NEW_AGENTS:
+        AttributeOption.objects.get_or_create(
+            attribute=attribute, slug=slug,
+            defaults={'name': name, 'icon': icon, 'url': url, 'description': description})
+
+
 def seed_commit_rules(apps, schema_editor):
     CommitRule = apps.get_model('core', 'CommitRule')
     AttributeOption = apps.get_model('core', 'AttributeOption')
     rules = [CommitRule(**spec) for spec in _bot_specs()]
-    for agent in AttributeOption.objects.filter(attribute__slug='agent').order_by('name'):
+    agents = {a.slug: a for a in AttributeOption.objects.filter(attribute__slug='agent').order_by('name')}
+    for agent in agents.values():
         rules += [CommitRule(agent=agent, **spec) for spec in _agent_specs(agent.slug, agent.name)]
+    for slug, spec in _EXTRA_RULES:
+        if slug is None:
+            rules.append(CommitRule(**spec))
+        elif slug in agents:
+            rules.append(CommitRule(agent=agents[slug], **spec))
     CommitRule.objects.bulk_create(rules)
 
 
@@ -140,5 +194,6 @@ class Migration(migrations.Migration):
                 'constraints': [models.UniqueConstraint(fields=('repo', 'week'), name='unique_repository_activity_week')],
             },
         ),
+        migrations.RunPython(add_coding_agents, migrations.RunPython.noop),
         migrations.RunPython(seed_commit_rules, migrations.RunPython.noop),
     ]
