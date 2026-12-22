@@ -36,7 +36,7 @@ dependencies = [
     "django-turnstile>=0.1.3",
     "django-upgrade==1.29.1",
     "djangorestframework==3.16.1",
-    "docutils==0.16",
+    "docutils==0.23.1",
     "easy-thumbnails==2.10.1",
     "filelock==4.3.0",
     "gitpython>=3.1.50",
