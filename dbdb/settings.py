@@ -190,6 +190,13 @@ STATIC_URL = '/static/'
 
 FONTAWESOME_CSS_URL = '//use.fontawesome.com/releases/v7.2.0/css/all.css'
 
+# Custom monochrome icons used with Font Awesome syntax (<i class="fa-NAME">).
+# Source SVGs live in CUSTOM_ICONS_SRC_DIR; `manage.py build_icons` (run by the
+# git pre-commit hook in scripts/git-hooks/) generates the CSS and JSON files.
+CUSTOM_ICONS_SRC_DIR = root.path('static/core/icons/src')()
+CUSTOM_ICONS_CSS     = root.path('static/core/css/icons.css')()
+CUSTOM_ICONS_JSON    = root.path('static/core/fonts/custom-icons.json')()
+
 # Chart.js: the site's one charting library. Only pages that render a chart
 # load it (see templates/components/_chart_scripts.html). Update the integrity
 # hash with the URL: curl -s $URL | openssl dgst -sha384 -binary | openssl base64 -A
@@ -201,7 +208,7 @@ OG_CARD_ROOT           = os.path.join(MEDIA_ROOT, 'cards')
 OG_CARD_URL            = MEDIA_URL + "cards/"
 OG_CARD_TEMPLATE       = os.path.join(STATIC_ROOT, '../static/core/images/dbdb_io-card-template.svg')
 OG_CARD_FONT_PATH      = os.path.join(STATIC_ROOT, 'core/fonts/IBMPlexMono-Bold.ttf')
-OG_CARD_FA_ICONS_JSON  = os.path.join(STATIC_ROOT, '../static/core/fonts/icons.json')
+OG_CARD_FA_ICONS_JSON  = root.path('static/core/fonts/icons.json')()
 OG_CARD_BASE_OFFSET_X  = 250
 OG_CARD_MARGIN         = 40
 OG_CARD_MAX_WIDTH      = 1200 - OG_CARD_MARGIN*2

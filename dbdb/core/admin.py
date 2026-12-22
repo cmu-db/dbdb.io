@@ -22,10 +22,10 @@ from .utils import logos as logo_utils
 # ==============================================
 
 class IconDisplayMixin:
-    """Adds icon_display() and FontAwesome CSS Media to any ModelAdmin."""
+    """Adds icon_display() and the FontAwesome + custom icon CSS Media to any ModelAdmin."""
 
     class Media:
-        css = {'all': (settings.FONTAWESOME_CSS_URL,)}
+        css = {'all': (settings.FONTAWESOME_CSS_URL, 'core/css/icons.css')}
 
     @admin.display(description='icon')
     def icon_display(self, obj):

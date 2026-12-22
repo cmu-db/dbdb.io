@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   width="240"
+   height="300"
+   viewBox="0 0 240 300"
+   fill="none"
+   version="1.1"
+   id="svg4"
+   sodipodi:docname="opencode.svg"
+   inkscape:version="1.4.4 (1:1.4.4+202605061432+dcaf3e7d9e)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview4"
+     pagecolor="#505050"
+     bordercolor="#eeeeee"
+     borderopacity="1"
+     inkscape:showpageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="0"
+     inkscape:deskcolor="#d1d1d1"
+     inkscape:zoom="2.8378552"
+     inkscape:cx="102.01366"
+     inkscape:cy="153.63716"
+     inkscape:window-width="2560"
+     inkscape:window-height="1412"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="svg4" />
+  <path
+     d="M 180,60 H 60 v 180 h 120 z m 60,240 H 0 V 0 h 240 z"
+     fill="#1f1f1f"
+     id="path3"
+     mask="url(#mask4)"
+     style="fill:#000000" />
+  <defs
+     id="defs4">
+    <mask
+       maskUnits="userSpaceOnUse"
+       id="mask4">
+      <g
+         id="g5">
+        <path
+           d="M 240,0 H 0 v 300 h 240 z"
+           fill="#ffffff"
+           id="path4" />
+      </g>
+    </mask>
+    <mask
+       maskUnits="userSpaceOnUse"
+       id="mask5">
+      <g
+         id="g6">
+        <path
+           d="M 240,0 H 0 v 300 h 240 z"
+           fill="#ffffff"
+           id="path5" />
+      </g>
+    </mask>
+  </defs>
+</svg>

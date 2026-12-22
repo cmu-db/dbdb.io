@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   width="54"
+   height="53"
+   viewBox="0 0 54 53"
+   fill="none"
+   version="1.1"
+   id="svg3"
+   sodipodi:docname="junie.svg"
+   inkscape:version="1.4.4 (1:1.4.4+202605061432+dcaf3e7d9e)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <defs
+     id="defs3" />
+  <sodipodi:namedview
+     id="namedview3"
+     pagecolor="#505050"
+     bordercolor="#eeeeee"
+     borderopacity="1"
+     inkscape:showpageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="0"
+     inkscape:deskcolor="#d1d1d1"
+     inkscape:zoom="22.716981"
+     inkscape:cx="27.006229"
+     inkscape:cy="26.5"
+     inkscape:window-width="2560"
+     inkscape:window-height="1412"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="svg3" />
+  <path
+     d="M35.4473 17.668H53.1134V20.614C53.1134 41.2261 44.2752 53.0001 20.7273 53.0001H17.7812V35.334H20.7273C31.0282 35.334 35.4473 30.9149 35.4473 20.614V17.668Z"
+     fill="#334155"
+     id="path1"
+     style="fill:#000000" />
+  <path
+     d="M17.6661 17.668H0V35.334H17.6661V17.668Z"
+     fill="#334155"
+     id="path2"
+     style="fill:#000000" />
+  <path
+     d="M35.334 0H17.668V17.6661H35.334V0Z"
+     fill="#334155"
+     id="path3"
+     style="fill:#000000" />
+</svg>
