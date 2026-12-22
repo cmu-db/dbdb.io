@@ -10,6 +10,11 @@ rule matches too: agents often commit as accounts like "claude[bot]"), else a
 Bot commit when any bot rule matches, else Other. Every match is logged at
 DEBUG level with the CommitRule id, so `--debug` shows which rule fired.
 
+Host rules belong to editors that run other agents' models (HOST_AGENTS, i.e.
+Cursor). When a host rule and another agent's rule match the same trailer, as in
+"Generated-by: Cursor Grok 4.6" or "Grok Build <cursoragent@cursor.com>", only
+the other agent is credited; "Made-with: Cursor" alone still credits Cursor.
+
 The default rules (seeded by migration 0104, and by `check_commit_rules
 --seed-missing` for agents added later) come from bot_rule_specs() and
 agent_rule_specs(), which reproduce the hardcoded checks they replaced.
@@ -31,6 +36,10 @@ _TRAILER_LINE_RE = re.compile(r'^([A-Za-z0-9][A-Za-z0-9_-]*)[ \t]*:(.+)$', re.MU
 # Trailer keys that carry agent attribution. Signed-off-by is deliberately left
 # out: thousands of people use it as a DCO sign-off.
 DEFAULT_TRAILER_KEY = r'co-authored?-by|made-with|generated-(?:by|with)|powered-by|ai-author'
+
+# Coding agents that are editors running other agents' models: their default
+# trailer rules are host rules (see CommitRule.host)
+HOST_AGENTS = frozenset({'cursor'})
 
 
 def message_trailers(message: str) -> list[tuple[str, str]]:
@@ -62,7 +71,8 @@ def agent_rule_specs(slug: str, name: str) -> list[dict]:
     names = s if name.lower() == slug.lower() else f'{s}|{re.escape(name.lower())}'
     ident = rf'(?:{names})(?: ?\[bot\])?'
     word = rf'\b{s}\b'
-    trailer = {'kind': AGENT, 'target': 'trailer', 'trailer_key': DEFAULT_TRAILER_KEY}
+    trailer = {'kind': AGENT, 'target': 'trailer', 'trailer_key': DEFAULT_TRAILER_KEY,
+               'host': slug.lower() in HOST_AGENTS}
     return [
         {'kind': AGENT, 'target': 'author_name', 'trailer_key': '', 'pattern': rf'^{ident}$',
          'notes': "Commit author is the agent itself"},
@@ -85,6 +95,7 @@ class Rule:
     agent: object | None        # AttributeOption for agent rules
     key: re.Pattern | None      # trailer rules only
     pattern: re.Pattern
+    host: bool = False          # yields to other agents matching the same trailer
 
     def matches(self, name: str, email: str, trailers: list[tuple[str, str]]) -> bool:
         if self.target == 'author_name':
@@ -124,7 +135,7 @@ class CommitRules:
             try:
                 key = re.compile(row.trailer_key, re.IGNORECASE) if row.target == 'trailer' else None
                 rules.append(Rule(row.id, row.kind, row.target, row.agent, key,
-                                  re.compile(row.pattern, re.IGNORECASE)))
+                                  re.compile(row.pattern, re.IGNORECASE), row.host))
             except re.error as exc:
                 # The admin validates regexes, but rows can be written other ways
                 LOG.warning("Skipping CommitRule #%d: invalid regex: %s", row.id, exc)
@@ -135,13 +146,32 @@ class CommitRules:
         return cls(rules, digest)
 
     def agents(self, name: str, email: str, trailers, sha: str = '') -> dict:
-        """{agent: first matching rule} for every coding agent this commit is credited to."""
-        found = {}
+        """{agent: first matching rule} for every coding agent this commit is credited to.
+
+        Trailers are checked one at a time: when a host rule (an editor such as
+        Cursor) and another agent's rule match the same trailer, the host's
+        match is dropped, so "Generated-by: Cursor Grok 4.6" credits Grok only.
+        """
+        matched = set()     # ids of the rules that count
         for rule in self.agent_rules:
-            if rule.agent in found or not rule.matches(name, email, trailers):
-                continue
-            found[rule.agent] = rule
-            LOG.debug("%s matched %s author=%s agent=%s", rule.describe(), sha[:12], name, rule.agent.slug)
+            if rule.target != 'trailer' and rule.matches(name, email, trailers):
+                matched.add(rule.id)
+        trailer_rules = [r for r in self.agent_rules if r.target == 'trailer']
+        for key, value in trailers:
+            hits = [r for r in trailer_rules if r.key.fullmatch(key) and r.pattern.search(value)]
+            guests = {r.agent for r in hits if not r.host}
+            for rule in hits:
+                if rule.host and guests - {rule.agent}:
+                    LOG.debug("%s yields to %s in %s trailer %r", rule.describe(),
+                              ', '.join(sorted(a.slug for a in guests - {rule.agent})), sha[:12], value)
+                    continue
+                matched.add(rule.id)
+
+        found = {}
+        for rule in self.agent_rules:   # in rule order, so each agent keeps its first rule
+            if rule.id in matched and rule.agent not in found:
+                found[rule.agent] = rule
+                LOG.debug("%s matched %s author=%s agent=%s", rule.describe(), sha[:12], name, rule.agent.slug)
         return found
 
     def classify(self, name: str, email: str, trailers, sha: str = '') -> Match:

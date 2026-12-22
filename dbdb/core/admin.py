@@ -710,15 +710,15 @@ class CommitRuleAdmin(admin.ModelAdmin):
     rebuild every repo's stored weeks. Try a change on one repo first with
     `manage.py check_commit_rules <system-slug>`, which prints hits per rule id.
     """
-    list_display = ('id', 'kind', 'agent', 'target', 'trailer_key', 'pattern', 'enabled', 'updated')
+    list_display = ('id', 'kind', 'agent', 'target', 'trailer_key', 'pattern', 'enabled', 'host', 'updated')
     list_display_links = ('id', 'pattern')
     list_editable = ('enabled',)
-    list_filter = ('kind', 'agent', 'target', 'enabled')
+    list_filter = ('kind', 'agent', 'target', 'enabled', 'host')
     list_select_related = ('agent',)
     search_fields = ('pattern', 'trailer_key', 'notes', 'agent__name')
     ordering = ('kind', 'agent__name', 'id')
     readonly_fields = ('created', 'updated')
-    fields = ('kind', 'agent', 'target', 'trailer_key', 'pattern', 'enabled', 'notes', 'created', 'updated')
+    fields = ('kind', 'agent', 'target', 'trailer_key', 'pattern', 'enabled', 'host', 'notes', 'created', 'updated')
 
 
 @admin.register(RepositorySnapshot)

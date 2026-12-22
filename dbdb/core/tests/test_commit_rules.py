@@ -41,7 +41,8 @@ def in_memory_rules(agents=()):
     specs += [(option, spec) for option, slug, name in options for spec in agent_rule_specs(slug, name)]
     for agent, spec in specs:
         key = re.compile(spec['trailer_key'], re.IGNORECASE) if spec['target'] == 'trailer' else None
-        rules.append(Rule(next_id, spec['kind'], spec['target'], agent, key, re.compile(spec['pattern'], re.IGNORECASE)))
+        rules.append(Rule(next_id, spec['kind'], spec['target'], agent, key, re.compile(spec['pattern'], re.IGNORECASE),
+                          spec.get('host', False)))
         next_id += 1
     return CommitRules(rules, 'test')
 
@@ -150,6 +151,43 @@ class DefaultRulesTestCase(SimpleTestCase):
                       logs.output[0])
 
 
+class HostAgentTestCase(SimpleTestCase):
+    """Cursor's rules are host rules: a model agent named in the same trailer takes the credit."""
+
+    def setUp(self):
+        self.rules = in_memory_rules(AGENTS + [('grok', 'Grok')])
+
+    def _credited(self, *trailers, name='Ghostface Killah', email='ghostface@example.com'):
+        return sorted(a.slug for a in self.rules.agents(name, email, list(trailers)))
+
+    def test_default_cursor_trailer_rules_are_host_rules(self):
+        self.assertTrue(all(spec['host'] for spec in agent_rule_specs('cursor', 'Cursor') if spec['target'] == 'trailer'))
+        self.assertFalse(any(spec.get('host') for spec in agent_rule_specs('claude', 'Claude')))
+
+    def test_model_in_the_same_trailer_takes_the_credit(self):
+        self.assertEqual(self._credited(('Generated-by', 'Cursor Grok 4.6')), ['grok'])
+        self.assertEqual(self._credited(('Generated-by', 'Cursor (Claude Opus 5.5, Grok 4.7)')), ['claude', 'grok'])
+        self.assertEqual(self._credited(('Generated-by', 'Cursor (Gemini 4 Neon)')), ['gemini'])
+
+    def test_cursor_alone_keeps_the_credit(self):
+        self.assertEqual(self._credited(('Made-with', 'Cursor')), ['cursor'])
+        self.assertEqual(self._credited(('Co-authored-by', 'Cursor <cursoragent@cursor.com>')), ['cursor'])
+        self.assertEqual(self._credited(('Generated-by', 'Cursor (Auto)')), ['cursor'])
+
+    def test_separate_trailers_credit_both(self):
+        self.assertEqual(self._credited(('Co-authored-by', 'Cursor <cursoragent@cursor.com>'),
+                                        ('Co-authored-by', 'Claude <noreply@anthropic.com>')), ['claude', 'cursor'])
+
+    def test_commit_is_still_a_coding_agent_commit(self):
+        match = self.rules.classify('Inspectah Deck', 'deck@example.com', [('Generated-by', 'Cursor Grok 4.6')])
+        self.assertEqual(match.kind, AGENT)
+
+    def test_yield_is_logged(self):
+        with self.assertLogs('dbdb.core.utils.repositories.rules', level='DEBUG') as logs:
+            self._credited(('Generated-by', 'Cursor Grok 4.6'))
+        self.assertTrue(any('yields to grok' in line for line in logs.output), logs.output)
+
+
 class CommitRuleModelTestCase(TestCase):
 
     def setUp(self):
@@ -168,6 +206,9 @@ class CommitRuleModelTestCase(TestCase):
         self.assertIn('trailer_key', self._errors(kind='bot', target='author_name', trailer_key='x', pattern='x'))
         self.assertIn('agent', self._errors(kind='agent', target='author_name', pattern='claude'))
         self.assertIn('agent', self._errors(kind='bot', agent=self.claude, target='author_name', pattern='x'))
+        self.assertIn('host', self._errors(kind='bot', target='author_name', pattern='x', host=True))
+        self.assertIn('host', self._errors(kind='agent', agent=self.claude, target='author_email',
+                                           pattern='x', host=True))
         CommitRule(kind='agent', agent=self.claude, target='trailer', trailer_key='co-authored-by',
                    pattern='claude').full_clean()   # valid
 
@@ -196,12 +237,27 @@ class CommitRuleModelTestCase(TestCase):
             ('Method Man', 'm@x', [('Co-authored-by', 'Isaac <no-reply@databricks.com>')], 'isaac'),
             ('Method Man', 'm@x', [('Generated-by', 'Kiro CLI')], 'kiro'),
             ('Method Man', 'm@x', [('Co-authored-by', 'Junie <junie@jetbrains.com>')], 'junie'),
+            ('U-God', 'u@x', [('Generated-by', 'Grok Build (Auto agent)')], 'grok'),
+            ('U-God', 'u@x', [('Co-authored-by', 'Grok')], 'grok'),
         ]
         for name, email, trailers, slug in cases:
             match = rules.classify(name, email, trailers)
             self.assertEqual((match.kind, match.rule.agent.slug), (AGENT, slug), (name, trailers))
         self.assertEqual(rules.classify('flaky-claw', 'flakyclaw@pingcap.com', []).kind, BOT)
         self.assertEqual(rules.classify('Isaac Hayes', 'isaac@example.com', []).kind, OTHER)
+
+        # Cursor's seeded trailer rules are host rules, so Grok takes the credit
+        # even when Grok Build signs with Cursor's email
+        cursor_rules = CommitRule.objects.filter(agent__slug='cursor')
+        self.assertTrue(cursor_rules.filter(target='trailer').exists())
+        self.assertFalse(cursor_rules.filter(target='trailer', host=False).exists())
+        for trailer in ('Grok Build <cursoragent@cursor.com>', 'Cursor Grok 4.6'):
+            credited = rules.agents('U-God', 'u@x', [('Co-authored-by', trailer)])
+            self.assertEqual([a.slug for a in credited], ['grok'], trailer)
+        credited = rules.agents('U-God', 'u@x', [('Co-authored-by', 'Cursor <cursoragent@cursor.com>')])
+        self.assertEqual([a.slug for a in credited], ['cursor'])
+        # xAI employees and Elasticsearch's GROK processor are not Grok commits
+        self.assertEqual(rules.classify('Mikhail', 'm@x.ai', [('Signed-off-by', 'Mikhail <m@x.ai>')]).kind, OTHER)
 
     def test_fingerprint_follows_enabled_rule_changes(self):
         before = CommitRules.load().fingerprint

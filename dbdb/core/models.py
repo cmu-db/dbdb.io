@@ -1169,6 +1169,10 @@ class CommitRule(models.Model):
     key must match the whole trailer key (e.g. "Co-authored-by").
     A commit is a Coding Agent commit if any agent rule matches, else a Bot
     commit if any bot rule matches, else Other.
+
+    A host rule belongs to an editor that runs other agents' models (Cursor):
+    when a rule of another agent matches the same trailer, as in
+    "Generated-by: Cursor Grok 4.6", only that agent is credited.
     """
     class Kind(models.TextChoices):
         AGENT = 'agent', 'Coding Agent'
@@ -1195,6 +1199,11 @@ class CommitRule(models.Model):
         max_length=500,
         help_text="Regex searched in the author name, author email or trailer value (case-insensitive)")
     enabled = models.BooleanField(default=True)
+    host = models.BooleanField(
+        default=False, verbose_name="Host editor",
+        help_text="The agent is an editor that runs other agents' models (e.g. Cursor): when another "
+                  "agent's rule matches the same trailer, credit only that agent "
+                  "(Coding Agent trailer rules only)")
     notes = models.TextField(blank=True)
     created = models.DateTimeField(auto_now_add=True)
     updated = models.DateTimeField(auto_now=True)
@@ -1225,6 +1234,8 @@ class CommitRule(models.Model):
             errors['agent'] = "Coding Agent rules need an agent"
         if self.kind == self.Kind.BOT and self.agent_id:
             errors['agent'] = "Bot rules can't have an agent"
+        if self.host and (self.kind != self.Kind.AGENT or self.target != self.Target.TRAILER):
+            errors['host'] = "Only Coding Agent trailer rules can be host rules"
         if errors:
             raise ValidationError(errors)
 

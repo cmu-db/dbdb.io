@@ -126,6 +126,10 @@ class ParseIconTestCase(SimpleTestCase):
                 with self.assertRaisesRegex(IconError, message):
                     parse_icon('u-god', svg.encode())
 
+    def test_style_class_name_is_reserved(self):
+        with self.assertRaisesRegex(IconError, 'reserved'):
+            parse_icon('dbdbio', SQUARE.encode())
+
     def test_invalid_names(self):
         for name in ('Inspectah', 'cappa_donna', '-rza', 'a b', ''):
             with self.subTest(name):
@@ -159,8 +163,10 @@ class BuildIconsTestCase(SimpleTestCase):
 
         with open(self.css) as f:
             css = f.read()
-        self.assertIn(':where(\n  .fa-wu-tang\n)', css)
+        self.assertIn(':where(.fa-dbdbio) {', css)
+        self.assertNotIn(':where(.fa-wu-tang', css)  # icon classes only set their shape
         self.assertIn('background-color: currentColor', css)
+        self.assertIn('width: var(--fa-width, 1.25em)', css)  # same box as Font Awesome 7
         self.assertIn('.fa-wu-tang { --dbdb-icon: url("data:image/svg+xml,', css)
         self.assertNotIn('<', css)
         self.assertNotIn('"<', css)
@@ -204,7 +210,7 @@ class BuildIconsTestCase(SimpleTestCase):
             call_command('build_icons', '--check', stdout=StringIO())
         out = StringIO()
         call_command('build_icons', stdout=out)
-        self.assertIn('fa-wu-tang', out.getvalue())
+        self.assertIn('fa-dbdbio fa-wu-tang', out.getvalue())
         out = StringIO()
         call_command('build_icons', '--check', stdout=out)
         self.assertIn('up to date', out.getvalue())
@@ -220,7 +226,7 @@ class BuildIconsTestCase(SimpleTestCase):
         ogimage._FA_ICONS_CACHE = None
         self.addCleanup(setattr, ogimage, '_FA_ICONS_CACHE', old_cache)
 
-        img = ogimage._render_fa_icon('fa-wu-tang', 32)
+        img = ogimage._render_fa_icon('fa-dbdbio fa-wu-tang', 32)
         self.assertIsNotNone(img)
         self.assertEqual(img.size, (32, 32))
         # The square covers the middle of the image, so it is opaque there

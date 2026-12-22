@@ -7,7 +7,7 @@ from dbdb.core.utils.icons import IconError, build_icons
 
 class Command(DbdbBaseCommand):
     help = ('Build the custom icon CSS and JSON from the monochrome SVGs in '
-            'static/core/icons/src/ (<name>.svg becomes <i class="fa-<name>">)')
+            'static/core/icons/src/ (<name>.svg becomes <i class="fa-dbdbio fa-<name>">)')
 
     def add_arguments(self, parser):
         super().add_arguments(parser)
@@ -21,7 +21,7 @@ class Command(DbdbBaseCommand):
         except IconError as exc:
             raise CommandError(f'Cannot build custom icons:\n{exc}') from None
 
-        names = ', '.join(i.css_class for i in result.icons) or '(none)'
+        names = ', '.join(i.html_class for i in result.icons) or '(none)'
         if check:
             if result.changed:
                 raise CommandError(

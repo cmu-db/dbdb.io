@@ -1,17 +1,19 @@
 # Custom icons
 
-Monochrome SVG icons used with the same syntax as Font Awesome:
+Monochrome SVG icons used with the same syntax as Font Awesome. The style
+class `fa-dbdbio` plays the role of `fa-solid` or `fa-brands`:
 
 ```html
-<i class="fa-databricks"></i>
-<i class="fa-mistral fa-fw me-1"></i>
+<i class="fa-dbdbio fa-databricks"></i>
+<i class="fa-dbdbio fa-mistral fa-lg me-1"></i>
 ```
 
 ## Adding an icon
 
 1. Save a single-color SVG as `src/<name>.svg`. The name must be lowercase
    letters, digits and dashes, and must not already be a Font Awesome icon
-   name. `src/databricks.svg` becomes the class `fa-databricks`.
+   name (and not `dbdbio`). `src/databricks.svg` becomes the class
+   `fa-databricks`, used as `fa-dbdbio fa-databricks`.
 2. Commit it. The pre-commit hook rebuilds the generated files and adds
    them to the same commit. Without the hook, run the build yourself:
 
@@ -20,7 +22,7 @@ Monochrome SVG icons used with the same syntax as Font Awesome:
    ```
 
 The icon field of a database object (e.g. an AttributeOption) can then hold
-`fa-databricks`. It renders on the site, in the admin, and on OG share cards.
+`fa-dbdbio fa-databricks`. It renders on the site, in the admin, and on OG share cards.
 
 ### One-time hook setup (per clone)
 

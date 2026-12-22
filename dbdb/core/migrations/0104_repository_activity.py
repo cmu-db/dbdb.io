@@ -9,6 +9,8 @@ from django.db import migrations, models
 # dbdb/core/utils/repositories/rules.py, which reproduce the hardcoded checks
 # these rules replaced (_AGENT_TRAILER_RE and friends, GIT_ACTIVITY_BOT_AUTHORS).
 _TRAILER_KEY = r'co-authored?-by|made-with|generated-(?:by|with)|powered-by|ai-author'
+# Editors that run other agents' models: their default trailer rules are host rules
+_HOST_AGENTS = {'cursor'}
 
 
 def _bot_specs():
@@ -23,7 +25,8 @@ def _agent_specs(slug, name):
     names = s if name.lower() == slug.lower() else f'{s}|{re.escape(name.lower())}'
     ident = rf'(?:{names})(?: ?\[bot\])?'
     word = rf'\b{s}\b'
-    trailer = {'kind': 'agent', 'target': 'trailer', 'trailer_key': _TRAILER_KEY}
+    trailer = {'kind': 'agent', 'target': 'trailer', 'trailer_key': _TRAILER_KEY,
+               'host': slug.lower() in _HOST_AGENTS}
     return [
         {'kind': 'agent', 'target': 'author_name', 'trailer_key': '', 'pattern': rf'^{ident}$',
          'notes': "Commit author is the agent itself"},
@@ -42,6 +45,8 @@ _NEW_AGENTS = [
     ('codebuff', 'Codebuff', 'fa-solid fa-dumbbell', 'https://www.codebuff.com/', ''),
     ('coderabbit', 'CodeRabbit', 'fa-solid fa-carrot', 'https://www.coderabbit.ai/', ''),
     ('devin', 'Devin', 'fa-solid fa-user-gear', 'https://devin.ai/', ''),
+    ('grok', 'Grok', 'fa-dbdbio fa-grok', 'https://x.ai/',
+     "xAI's Grok models, including Grok used inside editors such as Cursor."),
     ('isaac', 'Isaac', 'fa-solid fa-layer-group', '',
      "Databricks' coding agent, credited as `Isaac <no-reply@databricks.com>`."),
     ('junie', 'Junie', 'fa-solid fa-j', 'https://www.jetbrains.com/junie/', 'JetBrains coding agent.'),
@@ -59,6 +64,8 @@ _EXTRA_RULES = [
                'pattern': r'^devin ai$', 'notes': "Devin committing as 'Devin AI'"}),
     ('devin', {'kind': 'agent', 'target': 'author_email', 'trailer_key': '',
                'pattern': r'devin-ai-integration', 'notes': "Devin's GitHub App email"}),
+    ('grok', {'kind': 'agent', 'target': 'trailer', 'trailer_key': _TRAILER_KEY,
+              'pattern': r'^grok build\b', 'notes': "Grok Build, e.g. 'Grok Build <cursoragent@cursor.com>'"}),
     ('mistral-vibe', {'kind': 'agent', 'target': 'trailer', 'trailer_key': _TRAILER_KEY,
                       'pattern': r'<vibe@mistral\.ai>', 'notes': "Any trailer name with the Vibe email"}),
     ('mistral-vibe', {'kind': 'agent', 'target': 'author_email', 'trailer_key': '',
@@ -164,6 +171,7 @@ class Migration(migrations.Migration):
                 ('trailer_key', models.CharField(blank=True, help_text='Regex for the trailer key, matched against the whole key, e.g. co-authored?-by|made-with (Trailer rules only)', max_length=255)),
                 ('pattern', models.CharField(help_text='Regex searched in the author name, author email or trailer value (case-insensitive)', max_length=500)),
                 ('enabled', models.BooleanField(default=True)),
+                ('host', models.BooleanField(default=False, help_text="The agent is an editor that runs other agents' models (e.g. Cursor): when another agent's rule matches the same trailer, credit only that agent (Coding Agent trailer rules only)", verbose_name='Host editor')),
                 ('notes', models.TextField(blank=True)),
                 ('created', models.DateTimeField(auto_now_add=True)),
                 ('updated', models.DateTimeField(auto_now=True)),
