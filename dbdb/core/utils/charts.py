@@ -20,7 +20,7 @@ from datetime import date, datetime
 
 KINDS = ('bar', 'line', 'hbar')          # hbar = horizontal bars (leaderboards)
 X_FORMATS = ('week', 'date', 'text')     # how charts.js labels the x axis and tooltips
-PALETTE_SLOTS = 4                        # --chart-1 … --chart-4 in style.css
+PALETTE_SLOTS = 5                        # --chart-1 … --chart-5 in style.css
 
 
 @dataclass
@@ -28,7 +28,7 @@ class Series:
     label: str
     data: list
     kind: str | None = None   # overrides the chart kind for this series (e.g. a line over bars)
-    slot: int | None = None   # palette slot 1-4; defaults to the series' position
+    slot: int | None = None   # palette slot 1-5; defaults to the series' position
     axis: str = 'y'           # 'y' or 'y2' (a second axis on the right)
 
 

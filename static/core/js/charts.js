@@ -33,7 +33,7 @@
 
     function palette() {
         return {
-            slots: [1, 2, 3, 4].map(function (i) { return cssVar('--chart-' + i); }),
+            slots: [1, 2, 3, 4, 5].map(function (i) { return cssVar('--chart-' + i); }),
             grid: cssVar('--chart-grid'),
             divider: cssVar('--chart-divider'),
             axis: cssVar('--chart-axis'),
@@ -252,7 +252,8 @@
         Object.assign(o.plugins.tooltip, {
             backgroundColor: p.surface, borderColor: p.border, borderWidth: 1,
             titleColor: p.text, bodyColor: p.text, cornerRadius: 0,
-            titleFont: { family: p.sans, weight: '600' }, bodyFont: { family: p.mono }
+            titleFont: { family: p.sans, weight: '600' }, bodyFont: { family: p.mono },
+            footerColor: p.text, footerFont: { family: p.mono, weight: '600' }
         });
         Object.keys(o.scales).forEach(function (key) {
             var scale = o.scales[key];
@@ -315,10 +316,12 @@
             plugins: [watermark, monthLabels(spec)],
             data: {
                 labels: spec.labels,
-                datasets: spec.series.map(function (s) {
+                datasets: spec.series.map(function (s, i) {
                     return {
                         type: s.kind, label: s.label, data: s.data,
                         yAxisID: horizontal ? undefined : s.axis,
+                        // In stacked charts only the bars stack; each line keeps its own values
+                        stack: s.kind === 'line' ? 'line-' + i : 'bars',
                         // lines draw over bars
                         order: s.kind === 'line' ? 0 : 1
                     };
@@ -342,6 +345,17 @@
                             },
                             label: function (item) {
                                 return ' ' + item.dataset.label + ': ' + formatNumber(item.raw);
+                            },
+                            // Stacked bars: their sum (lines are not part of it)
+                            footer: function (items) {
+                                if (!spec.stacked) {
+                                    return '';
+                                }
+                                var bars = items.filter(function (item) { return spec.series[item.datasetIndex].kind !== 'line'; });
+                                if (bars.length < 2) {
+                                    return '';
+                                }
+                                return 'Total: ' + formatNumber(bars.reduce(function (sum, item) { return sum + (item.raw || 0); }, 0));
                             }
                         }
                     }

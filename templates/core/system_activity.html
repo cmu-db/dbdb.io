@@ -26,6 +26,11 @@
             <h2>{{ chart.title }}</h2>
             <hr class="sec-rule">
             {% include "components/_chart.html" with chart=chart in_section=True %}
+            {% if chart.id == 'commits' %}
+            <p class="small text-muted mt-2 mb-0">
+                Other means no bot or coding-agent attribution was found in the commit.
+            </p>
+            {% endif %}
         </div>
         {% endfor %}
 
@@ -38,6 +43,8 @@
                         <tr>
                             <th><span class="visually-hidden">Week of</span></th>
                             <th class="text-end">Commits</th>
+                            <th class="text-end d-none d-md-table-cell">Coding Agent</th>
+                            <th class="text-end d-none d-md-table-cell">Bot</th>
                             <th class="text-end">Authors</th>
                             <th class="text-end">PRs Merged</th>
                             <th class="text-end">Issues Closed</th>
@@ -48,6 +55,8 @@
                         <tr>
                             <td>{# Weeks always start on Sunday, so the weekday is left out; on phones the year wraps below #}<time datetime="{{ row.week|date:"Y-m-d" }}"><span class="text-nowrap">{{ row.week|date:"M j" }}</span><span class="d-none d-sm-inline">,</span> <span class="d-block d-sm-inline">{{ row.week|date:"Y" }}</span></time></td>
                             <td class="text-end">{{ row.commits|intcomma }}</td>
+                            <td class="text-end d-none d-md-table-cell">{{ row.agent|intcomma }}</td>
+                            <td class="text-end d-none d-md-table-cell">{{ row.bot|intcomma }}</td>
                             <td class="text-end">{{ row.authors|intcomma }}</td>
                             <td class="text-end">{% if row.prs is None %}<span class="r-dash">&mdash;</span>{% else %}{{ row.prs|floatformat:"0g" }}{% endif %}</td>
                             <td class="text-end">{% if row.issues is None %}<span class="r-dash">&mdash;</span>{% else %}{{ row.issues|floatformat:"0g" }}{% endif %}</td>
@@ -57,7 +66,8 @@
                 </table>
             </div>
             <p class="small text-muted mt-2">
-                Merge commits and bot accounts are not counted. Pull requests and issues are estimated from
+                Commits include coding-agent and bot commits; merge commits are not counted, and bots are
+                left out of Authors. Pull requests and issues are estimated from
                 the changes between weekly repository snapshots, spread evenly across the weeks in between.
             </p>
         </div>
@@ -81,6 +91,9 @@
                     {{ repo_info.commits_last_90d|intcomma }} in the last 90 days
                     <span class="d-block">{{ repo_info.commits_last_year|intcomma }} in the last year</span>
                 </dd></div>
+                {% endif %}
+                {% if repo_info.agent_commits_last_year is not None %}
+                <div class="fact"><dt>Coding Agent Commits</dt><dd>{{ repo_info.agent_commits_last_year|intcomma }}{% if agent_share is not None %} ({{ agent_share }}%){% endif %} in the last year</dd></div>
                 {% endif %}
                 {% if has_activity %}
                 <div class="fact"><dt>Busiest Week</dt><dd>{{ busiest.commits|intcomma }} commit{{ busiest.commits|pluralize }}, week of <time datetime="{{ busiest.week|date:"Y-m-d" }}">{{ busiest.week|date:"M j, Y" }}</time></dd></div>

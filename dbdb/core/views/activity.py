@@ -135,12 +135,16 @@ class SystemActivityView(MetadataMixin, View):
             'range': range_key,
             'inactive_weeks': settings.GIT_ACTIVITY_INACTIVE_WEEKS,
         }
+        agent_year, year = repo_info.agent_commits_last_year, repo_info.commits_last_year
+        if agent_year is not None and year:
+            context['agent_share'] = round(100 * agent_year / year)
         context.update(self._charts(repo_info, RANGES[range_key]))
         return render(request, self.template_name, context)
 
     def _charts(self, repo_info, weeks):
         """Chart, summary and table context for the last *weeks* weeks (None = everything)."""
-        rows = list(repo_info.activity.order_by('week').values_list('week', 'commits', 'authors'))
+        rows = list(repo_info.activity.order_by('week')
+                    .values_list('week', 'commits', 'agent_commits', 'bot_commits', 'authors'))
         if not rows:
             return {'has_activity': False}
 
@@ -151,8 +155,10 @@ class SystemActivityView(MetadataMixin, View):
         if not rows:
             return {'has_activity': False}
         first = rows[0][0] if weeks is None else last - timedelta(weeks=weeks - 1)
-        commits = {w: c for w, c, _ in rows}
-        authors = {w: a for w, _, a in rows}
+        commits = {r[0]: r[1] for r in rows}
+        agent = {r[0]: r[2] for r in rows}
+        bot = {r[0]: r[3] for r in rows}
+        authors = {r[0]: r[4] for r in rows}
         series = activity_utils.fill_weeks(commits, first, last)
         labels = [w for w, _ in series]
 
@@ -165,11 +171,14 @@ class SystemActivityView(MetadataMixin, View):
         merged = activity_utils.snapshot_deltas(snapshots, 'merged_pr_count')
         closed = activity_utils.snapshot_deltas(snapshots, 'closed_issue_count')
 
+        # Stacked: Other + Coding Agent + Bot = every commit that week
         charts = [build_chart(
             'commits', 'bar', 'Commits per Week', labels,
-            [Series('Commits', [c for _, c in series]),
-             Series('Authors', [authors.get(w, 0) for w in labels], kind='line')],
-            x_format='week', x_label='Week',
+            [Series('Other', [c - agent.get(w, 0) - bot.get(w, 0) for w, c in series], slot=1),
+             Series('Coding Agent', [agent.get(w, 0) for w in labels], slot=3),
+             Series('Bot', [bot.get(w, 0) for w in labels], slot=5),
+             Series('Authors', [authors.get(w, 0) for w in labels], kind='line', slot=2)],
+            x_format='week', x_label='Week', stacked=True,
         )]
         if merged or closed:
             # Snapshot history only starts when collection began; skip the weeks before it
@@ -191,11 +200,14 @@ class SystemActivityView(MetadataMixin, View):
                 x_format='date', x_label='Snapshot', y_label='Stars', y2_label='Commits',
             ))
 
-        busiest = max(rows, key=lambda r: (r[1], r[0]))
+        # Busiest by the commits that count (bots left out, like the totals in the factbox)
+        busiest = max(rows, key=lambda r: (r[1] - r[3], r[0]))
         recent = [
             {
                 'week': w,
                 'commits': c,
+                'agent': agent.get(w, 0),
+                'bot': bot.get(w, 0),
                 'authors': authors.get(w, 0),
                 'prs': merged.get(w),
                 'issues': closed.get(w),
@@ -206,7 +218,7 @@ class SystemActivityView(MetadataMixin, View):
             'has_activity': True,
             'charts': charts,
             'first_week': rows[0][0],
-            'last_week': max((w for w, c, _ in rows if c), default=None),
-            'busiest': {'week': busiest[0], 'commits': busiest[1]},
+            'last_week': max((r[0] for r in rows if r[1]), default=None),
+            'busiest': {'week': busiest[0], 'commits': busiest[1] - busiest[3]},
             'recent': recent,
         }

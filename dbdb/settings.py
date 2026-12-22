@@ -296,10 +296,8 @@ GIT_ACTIVITY_MIN_REPOS         = env.int('GIT_ACTIVITY_MIN_REPOS', default=20)  
 GIT_ACTIVITY_SPARKLINE_WEEKS    = env.int('GIT_ACTIVITY_SPARKLINE_WEEKS', default=52)
 GIT_ACTIVITY_TREND_WEEKS        = env.int('GIT_ACTIVITY_TREND_WEEKS', default=13)
 GIT_ACTIVITY_RECENT_TABLE_WEEKS = env.int('GIT_ACTIVITY_RECENT_TABLE_WEEKS', default=12)
-# Commit authors left out of activity (case-insensitive substring of name or
-# email), in addition to anything containing "[bot]".
-GIT_ACTIVITY_BOT_AUTHORS       = env.list('GIT_ACTIVITY_BOT_AUTHORS',
-                                          default=['dependabot', 'renovate', 'github-actions'])
+# Bot and coding-agent commits are recognized by the CommitRule table (Django
+# admin → URL Management → Commit Rules), not by settings.
 
 CRAWLER_USER_AGENT = env('CRAWLER_USER_AGENT', default='dbdb.io/1.0')
 

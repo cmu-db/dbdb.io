@@ -12,6 +12,7 @@ from django.contrib.auth import get_user_model
 
 from dbdb.core.models import AttributeOption, RepositoryInfo, RepositorySnapshot, SystemVersion, SystemVersionCodingAgent
 from dbdb.core.utils.repositories import activity
+from dbdb.core.utils.repositories.rules import CommitRules
 from dbdb.core.utils.repository import check_abandoned, check_resurrection, fetch_snapshot_data, get_collector, scan_coding_agents
 from dbdb.core.utils.versions import clone_system_version, finalize_new_version
 
@@ -92,17 +93,17 @@ class Command(DbdbBaseCommand):
         parts.append(f"unclassified={tally.get(None, 0)}")
         self.stdout.write(self.style.SUCCESS("Activity levels: " + "  ".join(parts)))
 
-    def _collect_activity(self, citation, repo_info, snapshot, *, pull, backfill):
+    def _collect_activity(self, citation, repo_info, snapshot, *, pull, backfill, rules):
         """Read weekly commit activity for one repo from its local clone."""
         collector = get_collector(citation)
         collector.clone_url(citation.url, pull=pull)
         branch = (snapshot.branch_default_name if snapshot else '') or None
-        result = activity.collect_activity(repo_info, collector._repo, branch, backfill_weeks=backfill)
+        result = activity.collect_activity(repo_info, collector._repo, branch, backfill_weeks=backfill, rules=rules)
         self.stdout.write(
             f"  activity: {'full' if result.full else 'incremental'} weeks={result.weeks_written}  "
             f"commits_90d={result.commits_last_90d}  commits_1y={result.commits_last_year}  "
-            f"authors_1y={result.authors_last_year}  bots_skipped={result.bots}  "
-            f"branch={repo_info.activity_branch}"
+            f"agent_1y={result.agent_commits_last_year}  authors_1y={result.authors_last_year}  "
+            f"bot_commits={result.bots}  branch={repo_info.activity_branch}"
         )
 
     def handle(self, *args, **options):
@@ -118,6 +119,10 @@ class Command(DbdbBaseCommand):
                 for problem in problems:
                     self.stderr.write(f"Invalid setting: {problem}")
                 return
+            # Loaded once: every repo is split with the same rules (and fingerprint)
+            commit_rules = CommitRules.load()
+            self.stdout.write(f"Commit rules: {len(commit_rules.agent_rules)} coding agent, "
+                              f"{len(commit_rules.bot_rules)} bot")
 
         versions = (
             SystemVersion.objects
@@ -394,7 +399,8 @@ class Command(DbdbBaseCommand):
                     # is a --no-collect run (read the clones as they are)
                     self._collect_activity(citation, repo_info, snapshot,
                                            pull=no_agents and not no_collect,
-                                           backfill=options['activity_backfill'])
+                                           backfill=options['activity_backfill'],
+                                           rules=commit_rules)
                 except Exception as exc:
                     self.stderr.write(f"  WARNING — activity collection failed: {exc}")
                     LOG.warning("Activity collection failed for %s: %s", citation.url, exc)

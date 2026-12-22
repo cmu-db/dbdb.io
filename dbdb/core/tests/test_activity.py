@@ -15,10 +15,13 @@ from django.urls import reverse
 from django.utils import timezone
 
 from dbdb.core.models import (
-    CitationUrl, RepositoryActivity, RepositoryInfo, RepositorySnapshot, System, SystemVersion,
+    Attribute, AttributeOption, CitationUrl, CommitRule, RepositoryActivity, RepositoryInfo, RepositorySnapshot,
+    System, SystemVersion,
 )
 from dbdb.core.utils.charts import Series, build_chart
 from dbdb.core.utils.repositories import activity
+from dbdb.core.utils.repositories.rules import CommitRules, agent_rule_specs
+from dbdb.core.tests.test_commit_rules import in_memory_rules
 
 Level = RepositoryInfo.ActivityLevel
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)   # a Wednesday
@@ -26,15 +29,15 @@ THIS_WEEK = date(2026, 12, 13)                     # its Sunday
 
 
 def _git_repo(commits, branch='main'):
-    """A temporary git repo with one empty commit per (datetime, name, email), oldest first."""
+    """A temporary git repo with one empty commit per (datetime, name, email[, message]), oldest first."""
     path = tempfile.mkdtemp()
     repo = git.Repo.init(path, initial_branch=branch)
-    for i, (when, name, email) in enumerate(commits):
+    for i, (when, name, email, *message) in enumerate(commits):
         stamp = f'@{int(when.timestamp())} +0000'
         with repo.git.custom_environment(
                 GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email, GIT_AUTHOR_DATE=stamp,
                 GIT_COMMITTER_NAME=name, GIT_COMMITTER_EMAIL=email, GIT_COMMITTER_DATE=stamp):
-            repo.git.commit('--allow-empty', '-m', f'commit {i}')
+            repo.git.commit('--allow-empty', '-m', message[0] if message else f'commit {i}')
     return repo
 
 
@@ -99,40 +102,53 @@ class WeekTestCase(SimpleTestCase):
 
 
 class ParseGitLogTestCase(SimpleTestCase):
+    WEEK = date(2026, 12, 13)
 
-    def _line(self, when, name, email):
-        return f'{int(when.timestamp())}\x1f{name}\x1f{email}'
+    def _record(self, when, name, email, message='Fix the 36 chambers'):
+        return f'{"a" * 40}\x1f{int(when.timestamp())}\x1f{name}\x1f{email}\x1f{message}\n\x1e\n'
 
     def test_buckets_commits_and_distinct_authors_by_week(self):
-        out = '\n'.join([
-            self._line(datetime(2026, 12, 14, tzinfo=UTC), 'RZA', 'rza@wu.example'),
-            self._line(datetime(2026, 12, 15, tzinfo=UTC), 'RZA', 'RZA@wu.example'),   # same author, other case
-            self._line(datetime(2026, 12, 16, tzinfo=UTC), 'GZA', 'gza@wu.example'),
-            self._line(datetime(2026, 12, 7, tzinfo=UTC), 'GZA', 'gza@wu.example'),
-            'not a commit line',
-            '',
+        out = ''.join([
+            self._record(datetime(2026, 12, 14, tzinfo=UTC), 'RZA', 'rza@wu.example'),
+            self._record(datetime(2026, 12, 15, tzinfo=UTC), 'RZA', 'RZA@wu.example'),   # same author, other case
+            self._record(datetime(2026, 12, 16, tzinfo=UTC), 'GZA', 'gza@wu.example',
+                         'Multi-line\n\nbody with a \x1f-free\nparagraph'),
+            self._record(datetime(2026, 12, 7, tzinfo=UTC), 'GZA', 'gza@wu.example'),
+            'not a commit record\x1e',
         ])
-        parsed = activity.parse_git_log(out, bot_authors=[])
-        self.assertEqual(parsed.commits, {date(2026, 12, 13): 3, date(2026, 12, 6): 1})
-        self.assertEqual(len(parsed.authors[date(2026, 12, 13)]), 2)
+        parsed = activity.parse_git_log(out, in_memory_rules())
+        self.assertEqual(parsed.commits, {self.WEEK: 3, date(2026, 12, 6): 1})
+        self.assertEqual(len(parsed.authors[self.WEEK]), 2)
 
-    def test_bots_are_skipped_but_noreply_humans_are_kept(self):
+    def test_bots_are_counted_apart_but_noreply_humans_are_not_bots(self):
         when = datetime(2026, 12, 14, tzinfo=UTC)
-        out = '\n'.join([
-            self._line(when, 'dependabot[bot]', '49699333+dependabot[bot]@users.noreply.github.com'),
-            self._line(when, 'Renovate Bot', 'bot@renovateapp.com'),
-            self._line(when, 'github-actions', 'actions@github.com'),
-            self._line(when, 'Method Man', '12345+methodman@users.noreply.github.com'),
+        out = ''.join([
+            self._record(when, 'dependabot[bot]', '49699333+dependabot[bot]@users.noreply.github.com'),
+            self._record(when, 'Renovate Bot', 'bot@renovateapp.com'),
+            self._record(when, 'github-actions', 'actions@github.com'),
+            self._record(when, 'Method Man', '12345+methodman@users.noreply.github.com'),
         ])
-        parsed = activity.parse_git_log(out, bot_authors=['dependabot', 'renovate', 'github-actions'])
+        parsed = activity.parse_git_log(out, in_memory_rules())
         self.assertEqual(parsed.bots, 3)
-        self.assertEqual(parsed.commits[date(2026, 12, 13)], 1)
+        self.assertEqual(parsed.commits[self.WEEK], 4)      # every commit is kept...
+        self.assertEqual(parsed.bot[self.WEEK], 3)
+        self.assertEqual(len(parsed.authors[self.WEEK]), 1)  # ...but bots are not authors
+        self.assertEqual(len(parsed.since(when)), 1)         # nor counted in the totals
 
-    @override_settings(GIT_ACTIVITY_BOT_AUTHORS=['cappadonna'])
-    def test_bot_list_comes_from_settings(self):
-        self.assertTrue(activity.is_bot('Cappadonna', 'c@wu.example'))
-        self.assertTrue(activity.is_bot('Any', 'x[bot]@example.com'))
-        self.assertFalse(activity.is_bot('Renovate', 'r@example.com'))
+    def test_coding_agent_commits_from_trailers_and_authors(self):
+        when = datetime(2026, 12, 14, tzinfo=UTC)
+        out = ''.join([
+            self._record(when, 'RZA', 'rza@wu.example',
+                         'Add Shaolin index\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>'),
+            self._record(when, 'claude[bot]', '209825114+claude[bot]@users.noreply.github.com'),  # agent, not bot
+            self._record(when, 'GZA', 'gza@wu.example', 'Fix\n\nCo-authored-by: Claude Devarenne <claude.d@gmail.com>'),
+            self._record(when, 'Raekwon', 'rae@wu.example', 'Fix\n\nSigned-off-by: Claude <noreply@anthropic.com>'),
+        ])
+        parsed = activity.parse_git_log(out, in_memory_rules(agents=[('claude', 'Claude')]))
+        self.assertEqual(parsed.agent[self.WEEK], 2)
+        self.assertEqual(parsed.bot[self.WEEK], 0)
+        self.assertEqual(parsed.commits[self.WEEK], 4)
+        self.assertEqual(len(parsed.authors[self.WEEK]), 4)   # agent commits keep their authors
 
 
 class ScoreTestCase(SimpleTestCase):
@@ -290,6 +306,9 @@ class CollectActivityTestCase(TestCase):
     def _weeks(self):
         return dict(self.info.activity.values_list('week', 'commits'))
 
+    def _bots(self):
+        return sum(self.info.activity.values_list('bot_commits', flat=True))
+
     def test_full_then_incremental_does_not_double_count(self):
         repo = self._repo([
             (NOW - timedelta(weeks=200), 'Old Dirty Bastard', 'odb@wu.example'),   # before the backfill
@@ -300,25 +319,61 @@ class CollectActivityTestCase(TestCase):
         ])
         result = activity.collect_activity(self.info, repo, 'main', now=NOW, backfill_weeks=104)
         self.assertTrue(result.full)
-        self.assertEqual(sum(self._weeks().values()), 3)
+        # The bot commit is stored (as a bot commit) but kept out of the totals
+        self.assertEqual(sum(self._weeks().values()), 4)
+        self.assertEqual(self._bots(), 1)
         self.assertEqual(result.bots, 1)
         self.info.refresh_from_db()
         self.assertEqual((self.info.commits_last_90d, self.info.commits_last_year, self.info.authors_last_year),
                          (2, 3, 2))
+        self.assertEqual(self.info.agent_commits_last_year, 0)
         self.assertEqual(self.info.activity_branch, 'main')
+        self.assertEqual(self.info.activity_rules_hash, CommitRules.load().fingerprint)
 
         # A week later, one new commit: only recent weeks are rewritten
         later = NOW + timedelta(weeks=1)
         _add_commit(repo, later - timedelta(hours=1))
         result = activity.collect_activity(self.info, repo, 'main', now=later)
         self.assertFalse(result.full)
-        self.assertEqual(sum(self._weeks().values()), 4)
-        # Days 10 and 9 before NOW share a week, so 3 weeks hold the 4 commits
-        self.assertEqual(RepositoryActivity.objects.filter(repo=self.info).count(), 3)
+        self.assertEqual(sum(self._weeks().values()), 5)
+        # Days 10 and 9 before NOW share a week, so 4 weeks hold the 5 commits
+        self.assertEqual(RepositoryActivity.objects.filter(repo=self.info).count(), 4)
 
         # Running again changes nothing
         activity.collect_activity(self.info, repo, 'main', now=later)
-        self.assertEqual(sum(self._weeks().values()), 4)
+        self.assertEqual(sum(self._weeks().values()), 5)
+        self.assertEqual(self._bots(), 1)
+
+    def test_agent_commits_are_split_out(self):
+        agent_attr = Attribute.objects.create(slug='agent', name='Coding Agents')
+        claude = AttributeOption.objects.create(attribute=agent_attr, slug='claude', name='Claude')
+        for spec in agent_rule_specs('claude', 'Claude'):
+            CommitRule.objects.create(agent=claude, **spec)
+        repo = self._repo([
+            (NOW - timedelta(days=3), 'RZA', 'rza@wu.example',
+             'Add the index\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>'),
+            (NOW - timedelta(days=2), 'GZA', 'gza@wu.example', 'Fix it by hand'),
+            (NOW - timedelta(days=1), 'dependabot[bot]', 'bot@users.noreply.github.com', 'Bump wu'),
+        ])
+        result = activity.collect_activity(self.info, repo, 'main', now=NOW)
+        row = self.info.activity.get()
+        self.assertEqual((row.commits, row.agent_commits, row.bot_commits, row.other_commits), (3, 1, 1, 1))
+        self.assertEqual((result.commits_last_year, result.agent_commits_last_year, result.bots), (2, 1, 1))
+
+    def test_rule_change_rebuilds_from_scratch(self):
+        repo = self._repo([(NOW - timedelta(days=3), 'Cappadonna', 'cappa@wu.example')])
+        activity.collect_activity(self.info, repo, 'main', now=NOW)
+        self.assertEqual(self._bots(), 0)
+        RepositoryActivity.objects.create(repo=self.info, week=THIS_WEEK - timedelta(weeks=50), commits=99)
+        # Same branch and no new commits, but a new bot rule: every week is re-read
+        CommitRule.objects.create(kind=CommitRule.Kind.BOT, target=CommitRule.Target.AUTHOR_NAME,
+                                  pattern='cappadonna')
+        result = activity.collect_activity(self.info, repo, 'main', now=NOW)
+        self.assertTrue(result.full)
+        self.assertEqual(self._weeks(), {THIS_WEEK: 1})
+        self.assertEqual(self._bots(), 1)
+        # Unchanged rules: back to incremental
+        self.assertFalse(activity.collect_activity(self.info, repo, 'main', now=NOW).full)
 
     def test_branch_change_rebuilds_from_scratch(self):
         repo = self._repo([(NOW - timedelta(days=3), 'RZA', 'rza@wu.example')], branch='master')
@@ -421,10 +476,13 @@ class ActivityPagesTestCase(TestCase):
         self.info = RepositoryInfo.objects.create(
             sourcerepo_url=CitationUrl.objects.create(url='https://github.com/wu-tang/shaolin'),
             activity_updated=now, activity_branch='main',
-            commits_last_90d=7, commits_last_year=12, authors_last_year=3)
+            commits_last_90d=7, commits_last_year=12, agent_commits_last_year=3, authors_last_year=3)
         for ago, commits in ((0, 5), (1, 2), (20, 5)):
             RepositoryActivity.objects.create(repo=self.info, week=this_week - timedelta(weeks=ago),
                                               commits=commits, authors=2)
+        # Two weeks ago: 2 coding-agent commits and 1 bot commit, nothing else
+        RepositoryActivity.objects.create(repo=self.info, week=this_week - timedelta(weeks=2),
+                                          commits=3, agent_commits=2, bot_commits=1, authors=1)
         for days_ago, merged, closed, stars in ((21, 10, 4, 100), (7, 13, 6, 110)):
             snap = RepositorySnapshot.objects.create(
                 repo=self.info, merged_pr_count=merged, closed_issue_count=closed,
@@ -456,8 +514,8 @@ class ActivityPagesTestCase(TestCase):
         self.assertEqual(weeks[-1][0], activity.week_start(timezone.now()) - timedelta(weeks=1))
         self.assertEqual(weeks[-1][1], 2)
         self.assertContains(response, 'Last 90 Days: 7 commits')
-        # Last 13 complete weeks (2 commits) vs. the 13 before (5): down
-        self.assertContains(response, 'class="fa-solid fa-down-long" title="Down from 5 commits in the previous 13 weeks to 2 in the last 13 complete weeks"')
+        # Last 13 complete weeks (2 + 2 agent commits; the bot commit doesn't count) vs. the 13 before (5): down
+        self.assertContains(response, 'class="fa-solid fa-down-long" title="Down from 5 commits in the previous 13 weeks to 4 in the last 13 complete weeks"')
         # The system page never loads Chart.js
         self.assertNotContains(response, 'chart.umd')
 
@@ -485,8 +543,14 @@ class ActivityPagesTestCase(TestCase):
         self.assertContains(response, '50th percentile')
         commits = response.context['charts'][0]['config']
         self.assertEqual(len(commits['labels']), 52)
+        # Stacked Other / Coding Agent / Bot bars, with the authors line on its own
+        self.assertTrue(commits['stacked'])
+        self.assertEqual([(s['label'], s['kind'], s['slot']) for s in commits['series']],
+                         [('Other', 'bar', 1), ('Coding Agent', 'bar', 3), ('Bot', 'bar', 5), ('Authors', 'line', 2)])
         # The current, unfinished week (5 commits) is left out
-        self.assertEqual(sum(commits['series'][0]['data']), 7)
+        self.assertEqual([sum(s['data']) for s in commits['series'][:3]], [7, 2, 1])
+        self.assertContains(response, 'Other means no bot or coding-agent attribution was found in the commit.')
+        self.assertContains(response, '<dt>Coding Agent Commits</dt><dd>3 (25%) in the last year</dd>')
         this_week = activity.week_start(timezone.now())
         self.assertEqual(commits['labels'][-1], (this_week - timedelta(weeks=1)).isoformat())
         prs = response.context['charts'][1]['config']['series'][0]
@@ -497,6 +561,8 @@ class ActivityPagesTestCase(TestCase):
         self.assertEqual(response.context['busiest']['commits'], 5)
         self.assertEqual(response.context['recent'][0]['week'], this_week - timedelta(weeks=1))
         self.assertEqual(response.context['recent'][0]['commits'], 2)
+        self.assertEqual({k: response.context['recent'][1][k] for k in ('commits', 'agent', 'bot')},
+                         {'commits': 3, 'agent': 2, 'bot': 1})
         # All range buttons share one style; the selected one is only marked active
         self.assertContains(response, 'class="btn btn-edit active" aria-current="true">1 Year</a>', html=False)
         self.assertNotContains(response, 'btn-solid')

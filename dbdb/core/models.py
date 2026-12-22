@@ -1072,12 +1072,19 @@ class RepositoryInfo(models.Model):
     activity_branch = models.CharField(
         max_length=255, blank=True,
         help_text="Branch the weekly git activity was collected from")
+    activity_rules_hash = models.CharField(
+        max_length=40, blank=True,
+        help_text="Fingerprint of the enabled CommitRules the activity was classified with; "
+                  "a change rebuilds the stored weeks")
     commits_last_90d = models.PositiveIntegerField(
         blank=True, null=True,
         help_text="Commits on the default branch in the last 90 days (bots excluded)")
     commits_last_year = models.PositiveIntegerField(
         blank=True, null=True,
         help_text="Commits on the default branch in the last 365 days (bots excluded)")
+    agent_commits_last_year = models.PositiveIntegerField(
+        blank=True, null=True,
+        help_text="Commits attributed to a coding agent in the last 365 days (part of commits_last_year)")
     authors_last_year = models.PositiveIntegerField(
         blank=True, null=True,
         help_text="Distinct commit author emails in the last 365 days (bots excluded)")
@@ -1114,16 +1121,21 @@ class RepositoryActivity(models.Model):
     """Commits and distinct authors on a repo's default branch for one week.
 
     Weeks start on Sunday (UTC); *week* is that Sunday's date. Weeks without
-    commits are not stored.
+    commits are not stored. *commits* is every commit; the CommitRules split
+    it into agent_commits, bot_commits and the rest ("Other").
     """
     repo = models.ForeignKey(
         'RepositoryInfo', models.CASCADE,
         related_name='activity')
     week = models.DateField(help_text="The Sunday (UTC) that starts the week")
-    commits = models.PositiveIntegerField(default=0)
+    commits = models.PositiveIntegerField(default=0, help_text="All commits, including agents and bots")
+    agent_commits = models.PositiveIntegerField(
+        default=0, help_text="Commits matched by a Coding Agent CommitRule")
+    bot_commits = models.PositiveIntegerField(
+        default=0, help_text="Commits matched by a Bot CommitRule (and no Coding Agent rule)")
     authors = models.PositiveIntegerField(
         default=0,
-        help_text="Distinct commit author emails in this week")
+        help_text="Distinct commit author emails in this week (bots excluded)")
     # Recent weeks are deleted and re-inserted on every run, so this is when the row was last written
     created = models.DateTimeField(auto_now_add=True)
 
@@ -1137,6 +1149,84 @@ class RepositoryActivity(models.Model):
 
     def __str__(self):
         return f"RepositoryActivity({self.repo_id}, {self.week}: {self.commits})"
+
+    @property
+    def other_commits(self) -> int:
+        """Commits with no bot or coding-agent attribution."""
+        return self.commits - self.agent_commits - self.bot_commits
+
+
+# ==============================================
+# CommitRule
+# ==============================================
+
+class CommitRule(models.Model):
+    """One rule for spotting bot or coding-agent commits, managed in the admin.
+
+    Read by dbdb/core/utils/repositories/rules.py for the weekly activity split
+    (Other / Coding Agent / Bot) and for the coding-agent scanners. Patterns are
+    Python regexes, matched case-insensitively with re.search; a trailer rule's
+    key must match the whole trailer key (e.g. "Co-authored-by").
+    A commit is a Coding Agent commit if any agent rule matches, else a Bot
+    commit if any bot rule matches, else Other.
+    """
+    class Kind(models.TextChoices):
+        AGENT = 'agent', 'Coding Agent'
+        BOT = 'bot', 'Bot'
+
+    class Target(models.TextChoices):
+        AUTHOR_NAME = 'author_name', 'Author Name'
+        AUTHOR_EMAIL = 'author_email', 'Author Email'
+        TRAILER = 'trailer', 'Trailer'
+
+    kind = models.CharField(max_length=8, choices=Kind.choices)
+    agent = models.ForeignKey(
+        'AttributeOption', models.CASCADE,
+        blank=True, null=True,
+        limit_choices_to={'attribute__slug': 'agent'},
+        related_name='commit_rules',
+        help_text="The coding agent a match is credited to (Coding Agent rules only)")
+    target = models.CharField(max_length=16, choices=Target.choices)
+    trailer_key = models.CharField(
+        max_length=255, blank=True,
+        help_text="Regex for the trailer key, matched against the whole key, "
+                  "e.g. co-authored?-by|made-with (Trailer rules only)")
+    pattern = models.CharField(
+        max_length=500,
+        help_text="Regex searched in the author name, author email or trailer value (case-insensitive)")
+    enabled = models.BooleanField(default=True)
+    notes = models.TextField(blank=True)
+    created = models.DateTimeField(auto_now_add=True)
+    updated = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Commit Rule"
+        verbose_name_plural = "Commit Rules"
+        ordering = ('kind', 'agent__name', 'id')
+
+    def __str__(self):
+        who = self.agent.name if self.agent_id else self.get_kind_display()
+        return f"CommitRule #{self.pk} ({who}: {self.get_target_display()} ~ {self.pattern})"
+
+    def clean(self):
+        errors = {}
+        for name in ('pattern', 'trailer_key'):
+            value = getattr(self, name)
+            if value:
+                try:
+                    re.compile(value)
+                except re.error as exc:
+                    errors[name] = f"Invalid regular expression: {exc}"
+        if self.target == self.Target.TRAILER and not self.trailer_key:
+            errors.setdefault('trailer_key', "Trailer rules need a trailer key")
+        if self.target != self.Target.TRAILER and self.trailer_key:
+            errors.setdefault('trailer_key', "Only Trailer rules use a trailer key")
+        if self.kind == self.Kind.AGENT and not self.agent_id:
+            errors['agent'] = "Coding Agent rules need an agent"
+        if self.kind == self.Kind.BOT and self.agent_id:
+            errors['agent'] = "Bot rules can't have an agent"
+        if errors:
+            raise ValidationError(errors)
 
 
 # ==============================================
@@ -1250,6 +1340,7 @@ __all__ = (
     'AttributeOption',
     'CitationUrl',
     'CitationUrlContent',
+    'CommitRule',
     'DocPage',
     'Feature',
     'FeatureOption',

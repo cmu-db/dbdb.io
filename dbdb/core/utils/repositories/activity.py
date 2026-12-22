@@ -3,6 +3,9 @@
 Collection (`collect_activity`) runs one `git log` on a repo's default branch in
 the local clone and stores commits and distinct authors per week in
 RepositoryActivity. Weeks start on Sunday (UTC); a row's `week` is that Sunday.
+Each commit is split into Coding Agent / Bot / Other by the admin-managed
+CommitRules (see rules.py). Bot commits are stored but never count toward the
+score, the commit totals on RepositoryInfo, or authors.
 
 Classification (`classify_all`) ranks every enabled repo that has activity:
 
@@ -31,14 +34,18 @@ from datetime import UTC, date, datetime, timedelta
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.db import transaction
-from django.db.models import Max
+from django.db.models import F, Max
 from django.utils import timezone
+
+from dbdb.core.utils.repositories.rules import AGENT, BOT, CommitRules, message_trailers
 
 LOG = logging.getLogger(__name__)
 
-# Field separator for `git log --format`: never appears in names or emails.
+# `git log --format`: fields split by \x1f, records end with \x1e (the message
+# body spans lines). Neither control character appears in real commits.
 _SEP = '\x1f'
-GIT_LOG_FORMAT = f'%ct{_SEP}%an{_SEP}%ae'
+_END = '\x1e'
+GIT_LOG_FORMAT = f'%H{_SEP}%ct{_SEP}%an{_SEP}%ae{_SEP}%B{_END}'
 
 
 # ── settings ──────────────────────────────────────────────────────────────
@@ -112,54 +119,67 @@ def fill_weeks(rows: dict[date, int], first: date, last: date) -> list[tuple[dat
 
 # ── git log parsing ───────────────────────────────────────────────────────
 
-def is_bot(name: str, email: str, bot_authors=None) -> bool:
-    """True for automated committers: '[bot]' anywhere, or a GIT_ACTIVITY_BOT_AUTHORS match.
-
-    Deliberately not base._BOT_EMAIL_RE: that also matches 'noreply', which
-    would drop real people committing as <id>+<login>@users.noreply.github.com.
-    """
-    if bot_authors is None:
-        bot_authors = settings.GIT_ACTIVITY_BOT_AUTHORS
-    text = f'{name} {email}'.casefold()
-    return '[bot]' in text or any(b.casefold() in text for b in bot_authors if b)
-
-
 @dataclass
 class Commit:
     timestamp: datetime
     email: str
+    kind: str       # AGENT, BOT or OTHER
 
 
 @dataclass
 class WeeklyActivity:
-    """Parsed `git log`: commits and distinct author emails per week."""
-    commits: Counter = field(default_factory=Counter)                       # week → commits
-    authors: defaultdict = field(default_factory=lambda: defaultdict(set))  # week → {emails}
+    """Parsed `git log`: per-week commits (all / agent / bot) and distinct non-bot author emails."""
+    commits: Counter = field(default_factory=Counter)                       # week → all commits
+    agent: Counter = field(default_factory=Counter)                         # week → agent commits
+    bot: Counter = field(default_factory=Counter)                           # week → bot commits
+    authors: defaultdict = field(default_factory=lambda: defaultdict(set))  # week → {emails}, bots excluded
     log: list[Commit] = field(default_factory=list)
-    bots: int = 0
+
+    @property
+    def bots(self) -> int:
+        return sum(self.bot.values())
 
     def add(self, commit: Commit) -> None:
         week = week_start(commit.timestamp)
         self.commits[week] += 1
-        self.authors[week].add(commit.email)
+        if commit.kind == AGENT:
+            self.agent[week] += 1
+        if commit.kind == BOT:
+            self.bot[week] += 1
+        else:
+            self.authors[week].add(commit.email)
         self.log.append(commit)
 
-    def since(self, cutoff: datetime) -> list[Commit]:
-        return [c for c in self.log if c.timestamp >= cutoff]
+    def since(self, cutoff: datetime, *, bots: bool = False) -> list[Commit]:
+        """Commits from *cutoff* on; bot commits only when *bots* is True."""
+        return [c for c in self.log if c.timestamp >= cutoff and (bots or c.kind != BOT)]
 
 
-def parse_git_log(output: str, bot_authors=None) -> WeeklyActivity:
-    """Bucket `git log --format=GIT_LOG_FORMAT` output by week, skipping bots and junk lines."""
+@dataclass
+class LogRecord:
+    sha: str
+    timestamp: datetime
+    name: str
+    email: str
+    trailers: list[tuple[str, str]]
+
+
+def iter_git_log(output: str):
+    """LogRecords from `git log --format=GIT_LOG_FORMAT` output, skipping malformed records."""
+    for record in output.split(_END):
+        parts = record.lstrip('\n').split(_SEP, 4)
+        if len(parts) != 5 or not parts[1].strip().isdigit():
+            continue
+        sha, ts, name, email, message = parts
+        yield LogRecord(sha, datetime.fromtimestamp(int(ts), tz=UTC), name, email, message_trailers(message))
+
+
+def parse_git_log(output: str, rules: CommitRules) -> WeeklyActivity:
+    """Bucket `git log --format=GIT_LOG_FORMAT` output by week, classifying each commit with *rules*."""
     result = WeeklyActivity()
-    for line in output.splitlines():
-        parts = line.split(_SEP)
-        if len(parts) != 3 or not parts[0].strip().isdigit():
-            continue
-        ts, name, email = parts
-        if is_bot(name, email, bot_authors):
-            result.bots += 1
-            continue
-        result.add(Commit(datetime.fromtimestamp(int(ts), tz=UTC), (email or name).strip().casefold()))
+    for rec in iter_git_log(output):
+        match = rules.classify(rec.name, rec.email, rec.trailers, rec.sha)
+        result.add(Commit(rec.timestamp, (rec.email or rec.name).strip().casefold(), match.kind))
     return result
 
 
@@ -185,7 +205,7 @@ def resolve_default_branch(repo, branch: str | None) -> str:
 
 
 def git_log(repo, rev: str, since: datetime) -> str:
-    """Raw `git log` of *rev* back to *since*, one GIT_LOG_FORMAT line per non-merge commit."""
+    """Raw `git log` of *rev* back to *since*, one GIT_LOG_FORMAT record per non-merge commit."""
     return repo.git.log(rev, f'--since={since.isoformat()}', '--no-merges', f'--format={GIT_LOG_FORMAT}')
 
 
@@ -195,20 +215,24 @@ class CollectResult:
     full: bool
     commits_last_90d: int
     commits_last_year: int
+    agent_commits_last_year: int
     authors_last_year: int
     bots: int
 
 
 def collect_activity(repo_info, repo, branch: str | None, *, now: datetime | None = None,
-                     backfill_weeks: int | None = None) -> CollectResult:
+                     backfill_weeks: int | None = None, rules: CommitRules | None = None) -> CollectResult:
     """Read weekly activity for *repo_info* from the gitpython *repo* and store it.
 
     Incremental: only weeks from (last stored week - 1) onward are rewritten,
-    so re-running never double-counts. The first run, or a run after the
-    default branch changed (e.g. master → main), rewrites the full backfill.
+    so re-running never double-counts. The first run, a run after the default
+    branch changed (e.g. master → main), or a run after the CommitRules changed
+    rewrites the full backfill. Pass *rules* when collecting many repos so
+    they're loaded once.
     """
     from dbdb.core.models import RepositoryActivity
 
+    rules = rules if rules is not None else CommitRules.load()
     now = now or timezone.now()
     backfill_weeks = backfill_weeks or settings.GIT_ACTIVITY_BACKFILL_WEEKS
     rev = resolve_default_branch(repo, branch)
@@ -216,7 +240,8 @@ def collect_activity(repo_info, repo, branch: str | None, *, now: datetime | Non
 
     this_week = week_start(now)
     last_week = repo_info.activity.aggregate(m=Max('week'))['m']
-    full = last_week is None or repo_info.activity_branch != branch_name
+    full = (last_week is None or repo_info.activity_branch != branch_name
+            or repo_info.activity_rules_hash != rules.fingerprint)
     if full:
         rewrite_from = this_week - timedelta(weeks=backfill_weeks - 1)
     else:
@@ -225,10 +250,12 @@ def collect_activity(repo_info, repo, branch: str | None, *, now: datetime | Non
     # Also read a full year so the yearly author count is exact on incremental runs
     year_ago = now - timedelta(days=365)
     since = min(datetime.combine(rewrite_from, datetime.min.time(), tzinfo=UTC), year_ago)
-    parsed = parse_git_log(git_log(repo, rev, since))
+    parsed = parse_git_log(git_log(repo, rev, since), rules)
 
     rows = [
-        RepositoryActivity(repo=repo_info, week=week, commits=count, authors=len(parsed.authors[week]))
+        RepositoryActivity(repo=repo_info, week=week, commits=count,
+                           agent_commits=parsed.agent[week], bot_commits=parsed.bot[week],
+                           authors=len(parsed.authors[week]))
         for week, count in sorted(parsed.commits.items())
         if week >= rewrite_from
     ]
@@ -239,17 +266,20 @@ def collect_activity(repo_info, repo, branch: str | None, *, now: datetime | Non
         RepositoryActivity.objects.bulk_create(rows)
         repo_info.activity_updated = now
         repo_info.activity_branch = branch_name
+        repo_info.activity_rules_hash = rules.fingerprint
         repo_info.commits_last_90d = len(parsed.since(now - timedelta(days=90)))
         repo_info.commits_last_year = len(last_year)
+        repo_info.agent_commits_last_year = sum(1 for c in last_year if c.kind == AGENT)
         repo_info.authors_last_year = len({c.email for c in last_year})
         repo_info.save(update_fields=[
-            'activity_updated', 'activity_branch', 'commits_last_90d',
-            'commits_last_year', 'authors_last_year', 'modified',
+            'activity_updated', 'activity_branch', 'activity_rules_hash', 'commits_last_90d',
+            'commits_last_year', 'agent_commits_last_year', 'authors_last_year', 'modified',
         ])
     return CollectResult(
         weeks_written=len(rows), full=full,
         commits_last_90d=repo_info.commits_last_90d,
         commits_last_year=repo_info.commits_last_year,
+        agent_commits_last_year=repo_info.agent_commits_last_year,
         authors_last_year=repo_info.authors_last_year,
         bots=parsed.bots,
     )
@@ -325,7 +355,8 @@ def classify_all(now: datetime | None = None) -> Counter:
     for repo_id, week, commits in (
         RepositoryActivity.objects
         .filter(week__gte=window_start, week__lte=this_week)
-        .values_list('repo_id', 'week', 'commits')
+        .annotate(scored=F('commits') - F('bot_commits'))   # bots never count
+        .values_list('repo_id', 'week', 'scored')
     ):
         weekly[repo_id][week] = commits
 
@@ -394,10 +425,14 @@ def level_slugs(values) -> list[int]:
 
 
 def recent_weeks(repo_info, weeks: int, today: date | None = None) -> list[tuple[date, int]]:
-    """(week, commits) for the *weeks* weeks ending with the week containing *today* (default now), zero-filled."""
+    """(week, non-bot commits) for the *weeks* weeks ending with the week containing *today*
+    (default now), zero-filled. Bots are left out to match commits_last_90d next to it."""
     this_week = week_start(today or timezone.now())
     first = this_week - timedelta(weeks=weeks - 1)
-    rows = dict(repo_info.activity.filter(week__gte=first).values_list('week', 'commits'))
+    rows = dict(
+        repo_info.activity.filter(week__gte=first)
+        .annotate(scored=F('commits') - F('bot_commits'))
+        .values_list('week', 'scored'))
     return fill_weeks(rows, first, this_week)
 
 
