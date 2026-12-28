@@ -218,6 +218,18 @@ class AdvancedSearchTestCase(TestCase):
         self.assertEqual(response.status_code, 200)
         return
 
+    def test_browse_year_range_titles(self):
+        cases = [
+            ({'end-min': '2025', 'end-max': '2026'}, 'Ended in 2025-2026'),
+            ({'start-min': '2000', 'start-max': '2010', 'end-min': '2025', 'end-max': '2026'},
+             'Started in 2000-2010 and Ended in 2025-2026'),
+            ({'start-min': 'raekwon', 'end-min': '2025'}, 'Ended in 2025'),
+        ]
+        for data, expected in cases:
+            response = self.client.get(reverse('browse'), data=data)
+            self.assertEqual(response.status_code, 200, data)
+            self.assertIn(expected, response.context['title'], data)
+
     def test_browse_with_invalid_country_code(self):
         # 'UK' is not an ISO 3166-1 code (it is 'GB'), but such values exist in the data
         SystemVersion.objects.filter(system__slug='sqlite', is_current=True).update(countries='UK,US')
@@ -253,8 +265,8 @@ class AdvancedSearchTestCase(TestCase):
     def test_inputs_quantity(self):
         feature_count = Feature.objects.count()
         attr_count = Attribute.objects.filter(sv_field__gt='').count()
-        # 10 hardcoded groups: country, compatible, embedded, derived, inspired, hosted, developer, acquired-by, supported, mascot
-        hardcoded_count = 10
+        # 11 hardcoded groups: country, compatible, embedded, derived, inspired, hosted, developer, acquired-by, supported, mascot, activity
+        hardcoded_count = 11
         expected = feature_count + attr_count + hardcoded_count
 
         response = self.client.get(reverse('browse'))

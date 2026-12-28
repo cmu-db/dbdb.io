@@ -1,3 +1,4 @@
+from .activity import SystemActivityView
 from .api import CounterView, citation_url_autocomplete, organization_autocomplete, system_autocomplete
 from .auth import CreateUserView, SetupUserView, SignupRequestView, SignupPendingView, ProfileView
 from .browse import BrowseView

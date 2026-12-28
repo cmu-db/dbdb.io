@@ -16,6 +16,7 @@ from PIL import Image
 
 from dbdb.core.models import Attribute, AttributeOption, Logo, Organization, System, SystemVersion
 from dbdb.core.utils import logos
+from dbdb.core.utils.searchtext import generate_searchtext
 from dbdb.core.views import ogimage
 
 RED, GREEN, BLUE = (220, 20, 30), (20, 180, 40), (30, 60, 220)
@@ -687,3 +688,29 @@ class SystemViewLogoMascotTestCase(_MediaRootMixin, TestCase):
     def test_hidden_without_category(self):
         response = self._set('feather', '')
         self.assertNotContains(response, '<dt>Logo Mascot</dt>')
+
+
+class SearchTextLogoTestCase(_MediaRootMixin, TestCase):
+    """generate_searchtext includes the logo's mascot, category and description."""
+
+    fixtures = ['adminuser.json', 'core_features.json', 'core_attributes.json', 'core_system.json']
+
+    def setUp(self):
+        super().setUp()
+        self.version = SystemVersion.objects.get(system__slug='sqlite', is_current=True)
+
+    def test_includes_logo_info(self):
+        logo, _ = self._logo(_png_bytes([(RED, 30)]), 'sqlite.png')
+        Logo.objects.filter(pk=logo.pk).update(
+            mascot='killer bee', mascot_category=_category('insect'),
+            description='A yellow killer bee hovering over the Shaolin temple.')
+        SystemVersion.objects.filter(pk=self.version.pk).update(logo=logo)
+        text = generate_searchtext(SystemVersion.objects.get(pk=self.version.pk))
+        self.assertIn('killer bee', text)
+        self.assertIn(_category('insect').name, text)
+        self.assertIn('hovering over the Shaolin temple', text)
+
+    def test_without_logo(self):
+        SystemVersion.objects.filter(pk=self.version.pk).update(logo=None)
+        text = generate_searchtext(SystemVersion.objects.get(pk=self.version.pk))
+        self.assertIn('SQLite', text)

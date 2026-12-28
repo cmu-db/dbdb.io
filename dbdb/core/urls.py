@@ -17,6 +17,7 @@ urlpatterns = [
     re_path(r'^db/(?P<slug>[\w-]+)/diff/(?P<ver1>\d+)/(?P<ver2>\d+)$', views.SystemVersionDiffView.as_view(), name='system_diff'),
     re_path(r'^db/(?P<slug>[\w-]+)/revisions/(?P<ver>\d+)/delete$', views.SystemVersionDeleteView.as_view(), name='system_version_delete'),
     re_path(r'^db/(?P<slug>[\w-]+)/logos$', views.SystemLogosView.as_view(), name='system_logos'),
+    re_path(r'^db/(?P<slug>[\w-]+)/activity$', views.SystemActivityView.as_view(), name='system_activity'),
 
     path('browse', views.BrowseView.as_view(), name='browse'),
     path('search', views.BrowseView.as_view(), name='search'),

@@ -37,6 +37,9 @@ jobs:
       - name: Install dependencies
         run: uv sync
 
+      - name: Check custom icons are built
+        run: uv run python manage.py build_icons --check --settings=dbdb.test_settings
+
       - name: Run migrations
         run: uv run python manage.py migrate --settings=dbdb.test_settings
 

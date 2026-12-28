@@ -16,6 +16,9 @@
   --sans:  'IBM Plex Sans', system-ui, -apple-system, sans-serif;
   --mono:  'IBM Plex Mono', ui-monospace, 'SF Mono', monospace;
 
+  /* Standard size for small uppercase labels: .tag-badge and .activity-level */
+  --label-font-size: .8rem;
+
   /* Light — warm paper */
   --paper:    #f4f4f4;
   --surface:  #ffffff;
@@ -47,6 +50,27 @@
   --ok:   #1f8a5b;
   --warn: #7a5a00;
 
+  /* Charts (static/core/js/charts.js) and git activity levels: aliases of the
+     palette above, never new colors. Defined once here; dark mode follows
+     because the aliased variables change under [data-bs-theme="dark"]. */
+  --chart-1:       var(--accent);    /* primary series: commits, leaderboard bars */
+  --chart-2:       var(--ink-soft);  /* secondary series: authors */
+  --chart-3:       var(--muted);     /* spare slots for charts with 3+ series */
+  --chart-4:       var(--accent-2);
+  --chart-5:       var(--rule);      /* faintest series: bot commits */
+  --chart-grid:    var(--rule-soft);
+  --chart-divider: var(--rule-soft);  /* month boundaries on dated x axes */
+  --chart-axis:    var(--muted);
+  --chart-text:    var(--ink);
+  --chart-surface: var(--surface);
+
+  /* Activity level badges: white text on these, so they stay dark in both
+     themes (dark mode pins them to the light-theme values below) */
+  --activity-high:     var(--ok);
+  --activity-medium:   var(--warn);
+  --activity-low:      var(--ink-soft);
+  --activity-inactive: var(--muted);
+
   /* Bootstrap override */
   --bs-focus-ring-color: color-mix(in srgb, var(--accent) 60%, transparent);
   --bs-focus-ring-width: 0.25rem;
@@ -70,6 +94,9 @@
   --tint:     rgba(240,64,92,0.10);
   --ok:       #4fbd8a;
   --warn:     #ffc55a;
+  --activity-high:   #1f8a5b;
+  --activity-medium: #7a5a00;
+  --activity-low:    #514c44;
 }
 
 /* ============================================================
@@ -120,7 +147,10 @@ h1 {
 
 /* System link component */
 .system-link:active { color: var(--ink) !important; }
-.system-link:hover i {
+
+/* Glow the icon of any link with a leading icon on hover (system/org links,
+   browse links, factbox URLs, ...). Buttons keep their own hover styles. */
+a:not(.btn):hover > i {
   /*filter: drop-shadow(0 0 4px var(--accent));*/
   filter: drop-shadow(0 0 5px rgb(from var(--accent) r g b / 0.3));
 }
@@ -766,12 +796,12 @@ a:hover { color: var(--accent-2); text-decoration: dotted underline; }
 .innerpage-search button:hover { color: var(--accent); }
 
 /* Desktop: always show nav regardless of Bootstrap collapse state */
-@media (min-width: 768px) {
+@media (width >= 48rem) {
   .innerpage-nav { display: flex !important; }
 }
 
 /* Mobile: expanded nav sits below the wordmark row as a vertical list */
-@media (max-width: 767.98px) {
+@media (width < 48rem) {
   .runhead .container { flex-wrap: wrap; }
   .innerpage-nav { display: none; }
   .innerpage-nav.innerpage-open {
@@ -900,7 +930,7 @@ form.main-search { display: block; padding: 0; }
   font-family: var(--mono); font-size: .6rem; letter-spacing: .06em; color: var(--muted); margin-top: -.15rem;
 }
 
-@media (min-width: 768px) { .year-control { flex: 1; } }
+@media (width >= 48rem) { .year-control { flex: 1; } }
 
 /* ---- noUiSlider — editorial theme (replaces default teal) ---- */
 /* !important needed: nouislider.min.css loads after style.css via {% block css %} */
@@ -926,7 +956,7 @@ form.main-search { display: block; padding: 0; }
 
 /* ---- Choices.js wrapper inside filter-row ---- */
 .filter-control { flex: 1 1 100%; }
-@media (min-width: 768px) { .filter-control { flex: 1; } }
+@media (width >= 48rem) { .filter-control { flex: 1; } }
 
 /* ---- Dropdown menu max-height (moved from inline style) ---- */
 .filter-row .dropdown-menu { max-height: 200px; overflow-y: auto; }
@@ -999,7 +1029,7 @@ table.rtable tbody tr { transition: background .15s; }
 table.rtable tbody tr:hover { background: var(--tint); }
 .r-logo { width: 52px; }
 .r-logo .mono-tile { width: 38px; height: 38px; font-size: .82rem; }
-.r-name { font-family: var(--serif); font-weight: 600; font-size: 1.04rem; color: var(--ink); line-height: 1.2; }
+.r-name { font-family: var(--serif); font-weight: 600; font-size: 1.2rem; color: var(--ink); line-height: 1.2; }
 table.rtable tbody tr:hover .r-name { color: var(--accent); }
 .r-year { font-family: var(--mono); font-size: .8rem; color: var(--ink-soft); white-space: nowrap; }
 .r-country { font-family: var(--mono); font-size: .74rem; color: var(--ink-soft); white-space: nowrap; }
@@ -1009,23 +1039,21 @@ table.rtable tbody tr:hover .r-name { color: var(--accent); }
 .acq-item + .acq-item::before { content: ", "; }
 .tag-cell { width: 1%; }
 /*.tag-stack { display: flex; flex-wrap: wrap; gap: .35rem; }*/
-.tag-stack .tag-badge { font-size: 0.5rem !important; }
 .tag-stack-col { flex-direction: column; }
 .tag-stack-col-start { flex-direction: column; align-items: flex-start; }
 
 /* tag badges */
 .tag-badge {
-  font-family: var(--mono); text-transform: uppercase; letter-spacing: .05em; font-size: 1rem;
+  font-family: var(--mono); text-transform: uppercase; letter-spacing: .05em; font-size: var(--label-font-size);
   border: 1px solid var(--rule); background: var(--surface); color: var(--ink-soft);
   padding: .28rem .5rem; display: inline-flex; align-items: center; gap: .35rem; white-space: nowrap;
   transition: border-color .15s, color .15s;
 }
-@media (max-width: 767.98px) {
-  .tag-badge { font-size: 0.7rem }
+@media (width < 48rem) {
+  .tag-badge { font-size: .65rem; }
 }
 .tag-badge i { font-size: .7rem; color: var(--muted); }
 
-.rtable .tag-badge { font-size: .65rem; }
 .tag-badge:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
 .tag-badge:hover span { text-decoration: dotted underline; }
 .tag-badge:hover i { color: var(--accent); }
@@ -1055,6 +1083,8 @@ table.rtable tbody tr:hover .r-name { color: var(--accent); }
   border: 1.5px solid var(--ink); background: transparent; color: var(--ink) !important;
   padding: .5rem .85rem; gap: .45rem; transition: background .15s, color .15s;
 }
+/* Selected button in a group of toggles (e.g. the activity page's time range): filled, same size */
+.btn-edit.active { background: var(--ink); color: var(--paper) !important; }
 
 .entry-tags { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: 1rem; }
 .entry-lead-block {
@@ -1124,7 +1154,7 @@ table.rtable tbody tr:hover .r-name { color: var(--accent); }
 .badge-section:hover { border-color: var(--accent); color: var(--accent); }
 
 /* sidebar factbox */
-@media (min-width: 768px) {
+@media (width >= 48rem) {
   .entry-sidebar { width: 36%; max-width: 400px; }
 }
 .factbox { border: 1px solid var(--rule); background: var(--surface); }
@@ -1226,7 +1256,7 @@ table.rtable tbody tr:hover .r-name { color: var(--accent); }
 .entry-foot .entry-timestamp {
   min-width: 0;
 }
-@media (max-width: 767.98px) {
+@media (width < 48rem) {
   .entry-foot {
     flex-direction: column;
     gap: .4rem;
@@ -1360,7 +1390,7 @@ table.rtable tbody tr:hover .r-name { color: var(--accent); }
 /* ============================================================
    RESPONSIVE
    ============================================================ */
-@media (max-width: 767.98px) {
+@media (width < 48rem) {
   .shortcuts { grid-template-columns: 1fr; }
   .shortcut { border-right: 0; border-bottom: 1px solid var(--rule); }
   .shortcut:last-child { border-bottom: 0; }
@@ -1475,7 +1505,7 @@ ins.diff-ins { text-decoration: none; border-radius: 2px; padding: 0 2px; }
 .md-textarea textarea { height: 8em; resize: vertical; }
 .multi-select select { font-size: 0.85em; }
 .edit-savebox { position: static; width: 100%; margin-top: 2rem; }
-@media (min-width: 768px) {
+@media (width >= 48rem) {
   .edit-savebox { position: fixed; top: 5.5rem; right: 2rem; width: 20rem; margin-top: 0; z-index: 99; }
 }
 
@@ -1555,7 +1585,7 @@ div.popover .popover-body ul { font-size: 12px; padding: 0 20px; margin: 10px 0;
 cite.hidden { display: none; }
 
 div.systems-extra { margin-top: 20px; }
-@media screen and (max-width: 760px) {
+@media screen and (width <= 47.5rem) {
   div.systems-extra h4 { font-size: 140%; }
 }
 
@@ -1611,7 +1641,7 @@ div.systems-extra { margin-top: 20px; }
 .doc-nav a.active { color: var(--accent); border-left-color: var(--accent); background: var(--surface-2); }
 .doc-nav a.active .n { color: var(--accent); }
 
-@media (max-width: 991.98px) {
+@media (width < 62rem) {
   .doc-grid { grid-template-columns: 1fr; gap: 2rem; }
 }
 
@@ -1619,10 +1649,35 @@ div.systems-extra { margin-top: 20px; }
 .logo-swatch { display: inline-block; width: 1.5rem; height: 1.5rem; border-radius: .2rem; border: 1px solid var(--rule); background: var(--swatch-color, #ccc); vertical-align: middle; }
 .logo-ver-col-num { width: 3.5rem; }
 .logo-ver-table { counter-reset: logo-ver-rank; }
-.logo-ver-table tbody tr { counter-increment: logo-ver-rank; }
+.logo-ver-table tbody.logo-ver-group { counter-increment: logo-ver-rank; }
+/* Below lg the colors + mascot sit in a second row (.logo-ver-detail) under the logo and revision */
+.logo-ver-table tbody.logo-ver-group:hover tr { background: var(--tint); }
+@media (width < 62rem) {  /* below Bootstrap's lg breakpoint */
+  .logo-ver-table tr.logo-ver-main td { border-bottom: 0; }
+}
 .logo-ver-num { font-family: var(--mono); font-size: .8rem; color: var(--muted); text-align: left; padding-right: 1.25rem; }
 .logo-ver-num::before { content: counter(logo-ver-rank, decimal-leading-zero) "."; }
 .logo-ver-tile .mono-tile { width: 5rem; height: 5rem; font-size: 1.2rem; }
 .logo-ver-ext { font-family: var(--mono); font-size: .8rem; color: var(--ink-soft); text-transform: uppercase; }
 .logo-ver-dim { font-family: var(--mono); font-size: .8rem; color: var(--ink-soft); }
 .logo-ver-hash { font-family: var(--mono); font-size: .8rem; color: var(--ink-soft); }
+
+/* Charts (templates/components/_chart.html); colors live in charts.js via --chart-* */
+.dbdb-chart-title { font-family: var(--mono); font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+
+/* Git activity level label (templates/components/_activity_level.html), styled like .cite-meta */
+.activity-level {
+  font-family: var(--mono); font-size: var(--label-font-size); font-weight: 700;
+  text-transform: uppercase; letter-spacing: .05em; color: #fff; white-space: nowrap;
+}
+.activity-level-high     { background: var(--activity-high); }
+.activity-level-medium   { background: var(--activity-medium); }
+.activity-level-low      { background: var(--activity-low); }
+.activity-level-inactive { background: var(--activity-inactive); }
+a.activity-level-link:hover .activity-level { filter: brightness(1.2); }
+
+/* 52-week commit sparkline in the factbox (templates/components/_activity_sparkline.html) */
+.activity-spark { vertical-align: middle; overflow: visible; }
+.activity-spark rect { fill: var(--chart-1); }
+.activity-spark-base { stroke: var(--chart-grid); stroke-width: 1; }
+a.activity-spark-link:hover .activity-spark rect { fill: var(--accent-2); }

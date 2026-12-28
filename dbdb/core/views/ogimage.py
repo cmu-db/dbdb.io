@@ -10,6 +10,8 @@ from django.views import View
 from django.views.decorators.cache import cache_control
 from PIL import Image, ImageDraw, ImageFont
 
+from dbdb.core.utils import icons as icons_util
+
 LOG = logging.getLogger(__name__)
 
 _TEXT_COLOR   = (26, 26, 23, 255)   # RGBA — main title text (near-black)
@@ -31,11 +33,21 @@ def _fa_icons():
     if _FA_ICONS_CACHE is None:
         try:
             with open(settings.OG_CARD_FA_ICONS_JSON) as f:
-                _FA_ICONS_CACHE = json.load(f)
-            LOG.debug('FA icons loaded: %d icons from %s', len(_FA_ICONS_CACHE), settings.OG_CARD_FA_ICONS_JSON)
+                icons = json.load(f)
+            LOG.debug('FA icons loaded: %d icons from %s', len(icons), settings.OG_CARD_FA_ICONS_JSON)
         except Exception:
             LOG.debug('FA icons failed to load from %s', settings.OG_CARD_FA_ICONS_JSON, exc_info=True)
             return {}
+        # Merge the custom icons (manage.py build_icons); Font Awesome wins on
+        # a name clash, though build_icons already refuses those
+        try:
+            with open(settings.CUSTOM_ICONS_JSON) as f:
+                custom = json.load(f)
+            LOG.debug('Custom icons loaded: %d icons from %s', len(custom), settings.CUSTOM_ICONS_JSON)
+            icons = {**custom, **icons}
+        except Exception:
+            LOG.debug('Custom icons failed to load from %s', settings.CUSTOM_ICONS_JSON, exc_info=True)
+        _FA_ICONS_CACHE = icons
     return _FA_ICONS_CACHE
 
 
@@ -44,8 +56,11 @@ def _render_fa_icon(fa_class, size_px, color=_TEXT_COLOR[:3]):
     parts = fa_class.split()
     parts_set = set(parts)
     # Support both legacy (fas/far/fab) and current (fa-solid/fa-regular/fa-brands) prefixes
-    _STYLE_TOKENS = {'fa-solid', 'fas', 'fa-regular', 'far', 'fa-brands', 'fab', 'fa'}
-    if 'fa-regular' in parts_set or 'far' in parts_set:
+    # fa-dbdbio is the style class of the custom icons (manage.py build_icons)
+    _STYLE_TOKENS = {'fa-solid', 'fas', 'fa-regular', 'far', 'fa-brands', 'fab', 'fa', icons_util.STYLE_CLASS}
+    if icons_util.STYLE_CLASS in parts_set:
+        style = 'custom'
+    elif 'fa-regular' in parts_set or 'far' in parts_set:
         style = 'regular'
     elif 'fa-brands' in parts_set or 'fab' in parts_set:
         style = 'brands'
@@ -63,9 +78,10 @@ def _render_fa_icon(fa_class, size_px, color=_TEXT_COLOR[:3]):
     LOG.debug('FA icon: rendering %r style=%s at %dpx', icon_name, style, size_px)
     vb = ' '.join(str(v) for v in svg_entry['viewBox'])
     r, g, b = color
+    fill_rule = ' fill-rule="evenodd"' if svg_entry.get('fillRule') == 'evenodd' else ''
     svg = (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{vb}">'
-        f'<path fill="rgb({r},{g},{b})" d="{svg_entry["path"]}"/></svg>'
+        f'<path fill="rgb({r},{g},{b})"{fill_rule} d="{svg_entry["path"]}"/></svg>'
     )
     png = svg2png(bytestring=svg.encode(), output_width=size_px, output_height=size_px)
     return Image.open(BytesIO(png)).convert('RGBA')

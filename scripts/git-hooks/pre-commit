@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+#
+# Rebuild the custom icons when a commit touches their source SVGs.
+#
+# Enable once per clone (from the repository root):
+#   git config core.hooksPath scripts/git-hooks
+#
+# When the staged changes add, edit, rename or delete anything under
+# static/core/icons/src/, this runs `manage.py build_icons` and stages the
+# generated CSS and JSON so they land in the same commit. A bad SVG (or a
+# name that clashes with Font Awesome) aborts the commit with the error.
+# Skip it for one commit with `git commit --no-verify`.
+
+set -euo pipefail
+
+ICON_SRC="static/core/icons/src/"
+GENERATED=("static/core/css/icons.css" "static/core/fonts/custom-icons.json")
+
+cd "$(git rev-parse --show-toplevel)"
+
+if git diff --cached --quiet --diff-filter=ACDMR -- "$ICON_SRC"; then
+    exit 0
+fi
+
+if ! command -v uv >/dev/null 2>&1; then
+    echo "pre-commit: 'uv' not found; cannot rebuild custom icons." >&2
+    echo "pre-commit: run 'uv run python manage.py build_icons' yourself, or commit with --no-verify." >&2
+    exit 1
+fi
+
+echo "pre-commit: icon SVGs changed; rebuilding custom icons..."
+if ! uv run --quiet python manage.py build_icons; then
+    echo "pre-commit: build_icons failed; commit aborted." >&2
+    exit 1
+fi
+
+git add -- "${GENERATED[@]}"

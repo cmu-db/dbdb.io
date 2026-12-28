@@ -3,6 +3,7 @@ from django.template.loader import render_to_string
 from django.utils.safestring import mark_safe
 
 from dbdb.core.models import CitationUrl
+from dbdb.core.utils import urls as url_utils
 
 register = template.Library()
 
@@ -28,19 +29,24 @@ def citation_link(citation: CitationUrl, archive: bool = True):
 
 
 @register.inclusion_tag("components/_citation_factbox_link.html")
-def citation_factbox_link(citation: CitationUrl, label: str = '', icon: str = '', target: str = ''):
+def citation_factbox_link(citation: CitationUrl, kind: str = url_utils.WEBSITE,
+                          label: str = '', icon: str = '', target: str = ''):
     """
-    Renders a CitationUrl as a compact link showing `label` (default: its display
-    URL) with an optional leading `icon`. A SPAM URL is crossed out instead of
-    linked; a DEAD/SPAM URL is followed by its status box (no archive link).
-    Put the citation footnote after this tag so it follows the status box.
+    Renders a CitationUrl as a compact link with a leading icon. `kind` (website,
+    source, docs, blog, twitter, linkedin, crunchbase, wikipedia) picks the
+    shortened label and icon via dbdb.core.utils.urls.factbox_url; `label` and
+    `icon` override them. The full URL is in the link's title. A SPAM URL is
+    crossed out instead of linked; a DEAD/SPAM URL is followed by its status box
+    (no archive link). Put the citation footnote after this tag so it follows
+    the status box.
 
     Used for the URL facts (Website, Source Code, Docs, Blog, Twitter, LinkedIn,
     Crunchbase, Wikipedia) in the sidebar factbox of system_view.html and
     organization_view.html. For the Citations list use citation_link.
     """
-    return {"c": citation, "Status": CitationUrl.Status, "label": label or citation.display_url,
-            "icon": icon, "target": target or f"_cite{citation.id}"}
+    short_label, short_icon = url_utils.factbox_url(citation.url, kind)
+    return {"c": citation, "Status": CitationUrl.Status, "label": label or short_label,
+            "icon": icon or short_icon, "target": target or f"_cite{citation.id}"}
 
 
 @register.simple_tag

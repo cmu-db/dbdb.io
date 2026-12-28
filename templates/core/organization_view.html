@@ -51,19 +51,19 @@
         {% if org.url %}
         <div class="fact">
             <dt>Website</dt>
-            <dd>{% citation_factbox_link org.url target="_"|add:org.slug %}{% if url_citation %}<span class="cites">{% citation_footnote url_citation %}</span>{% endif %}</dd>
+            <dd>{% citation_factbox_link org.url kind="website" target="_"|add:org.slug %}{% if url_citation %}<span class="cites">{% citation_footnote url_citation %}</span>{% endif %}</dd>
         </div>
         {% endif %}
         {% if org.linkedin_url %}
         <div class="fact">
             <dt>LinkedIn</dt>
-            <dd>{% citation_factbox_link org.linkedin_url label=org.linkedin_handle icon="fa-brands fa-linkedin" target="_"|add:org.slug %}{% if linkedin_citation %}<span class="cites">{% citation_footnote linkedin_citation %}</span>{% endif %}</dd>
+            <dd>{% citation_factbox_link org.linkedin_url kind="linkedin" target="_"|add:org.slug %}{% if linkedin_citation %}<span class="cites">{% citation_footnote linkedin_citation %}</span>{% endif %}</dd>
         </div>
         {% endif %}
         {% if org.crunchbase_url %}
         <div class="fact">
             <dt>Crunchbase</dt>
-            <dd>{% citation_factbox_link org.crunchbase_url target="_"|add:org.slug %}{% if crunchbase_citation %}<span class="cites">{% citation_footnote crunchbase_citation %}</span>{% endif %}</dd>
+            <dd>{% citation_factbox_link org.crunchbase_url kind="crunchbase" target="_"|add:org.slug %}{% if crunchbase_citation %}<span class="cites">{% citation_footnote crunchbase_citation %}</span>{% endif %}</dd>
         </div>
         {% endif %}
         {% if org.countries %}
@@ -99,7 +99,7 @@
         {% if org.wikipedia_url %}
         <div class="fact">
             <dt>Wikipedia</dt>
-            <dd>{% citation_factbox_link org.wikipedia_url icon="fa-brands fa-wikipedia-w me-1" target="_"|add:org.slug %}{% if wikipedia_citation %}<span class="cites">{% citation_footnote wikipedia_citation %}</span>{% endif %}</dd>
+            <dd>{% citation_factbox_link org.wikipedia_url kind="wikipedia" target="_"|add:org.slug %}{% if wikipedia_citation %}<span class="cites">{% citation_footnote wikipedia_citation %}</span>{% endif %}</dd>
         </div>
         {% endif %}
     </dl>

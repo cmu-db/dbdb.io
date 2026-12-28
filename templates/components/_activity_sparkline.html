@@ -1,0 +1,15 @@
+{% comment %}
+52-week commit sparkline for the system factbox, rendered server-side by the
+{% activity_sparkline %} tag (dbdb/core/templatetags/activity.py) so the system
+page needs no chart JS. Bar color is .activity-spark in static/core/css/style.css.
+{% endcomment %}{% spaceless %}
+{% if bars %}
+{% if url %}<a href="{{ url }}" class="activity-spark-link">{% endif %}
+<svg class="activity-spark" width="{{ width }}" height="{{ height }}" viewBox="0 0 {{ width }} {{ height }}" role="img" aria-label="Commits per week over the last {{ weeks }} weeks: {{ total }} total">
+    <title>{{ total }} commit{{ total|pluralize }} in the last {{ weeks }} weeks</title>
+    {% for bar in bars %}{% if bar.height %}<rect x="{{ bar.x }}" y="{{ bar.y }}" width="{{ bar_width }}" height="{{ bar.height }}"><title>Week of {{ bar.week|date:"M j, Y" }}: {{ bar.commits }} commit{{ bar.commits|pluralize }}</title></rect>{% endif %}{% endfor %}
+    <line class="activity-spark-base" x1="0" y1="{{ height }}" x2="{{ width }}" y2="{{ height }}"></line>
+</svg>
+{% if url %}</a>{% endif %}
+{% endif %}
+{% endspaceless %}
