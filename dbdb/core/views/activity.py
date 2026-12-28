@@ -180,17 +180,17 @@ class SystemActivityView(MetadataMixin, View):
              Series('Unique Authors', [authors.get(w, 0) for w in labels], kind='line', slot=2)],
             x_format='week', x_label='Week', stacked=True,
         )]
-        if merged or closed:
-            # Snapshot history only starts when collection began; skip the weeks before it
-            tracked = [w for w in labels if w >= min([*merged, *closed])]
-            charts.append(build_chart(
-                'prs-issues', 'bar', 'Pull Requests Merged and Issues Closed per Week', tracked,
-                # Whole numbers: a fraction of a PR (from spreading a multi-week
-                # snapshot gap) would only confuse people
-                [Series('PRs Merged', [round(merged.get(w, 0)) for w in tracked]),
-                 Series('Issues Closed', [round(closed.get(w, 0)) for w in tracked])],
-                x_format='week', x_label='Week',
-            ))
+        # Snapshot history only starts when collection began; skip the weeks before it.
+        # With none (or only zeros) the page shows "No Activity" instead of an empty chart.
+        tracked = [w for w in labels if w >= min([*merged, *closed])] if merged or closed else []
+        charts.append(build_chart(
+            'prs-issues', 'bar', 'Pull Requests Merged and Issues Closed per Week', tracked,
+            # Whole numbers: a fraction of a PR (from spreading a multi-week
+            # snapshot gap) would only confuse people
+            [Series('PRs Merged', [round(merged.get(w, 0)) for w in tracked]),
+             Series('Issues Closed', [round(closed.get(w, 0)) for w in tracked])],
+            x_format='week', x_label='Week',
+        ))
         history = [s for s in snapshots if s.star_count is not None or s.commit_count is not None]
         if len(history) >= 2:
             charts.append(build_chart(

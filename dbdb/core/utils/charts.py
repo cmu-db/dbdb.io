@@ -68,6 +68,8 @@ def build_chart(chart_id: str, kind: str, title: str, labels, series: list[Serie
         'id': chart_id,
         'data_id': f'chart-{chart_id}-data',
         'title': title,
+        # Nothing to draw (no points, or only zeros/blanks): pages show "No Activity" instead
+        'empty': not any(v for series in config_series for v in series['data']),
         'x_label': x_label or title,
         'series': config_series,
         'rows': [(label, [s['data'][i] for s in config_series]) for i, label in enumerate(labels)],

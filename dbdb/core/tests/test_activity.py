@@ -529,6 +529,20 @@ class ActivityPagesTestCase(TestCase):
         response = self.client.get(reverse('system', args=['sqlite']))
         self.assertNotContains(response, 'Activity:')
 
+    def test_activity_page_without_prs_or_issues(self):
+        # e.g. SourceForge: no pull requests, and no issues closed between snapshots
+        self.info.snapshots.update(merged_pr_count=0, closed_issue_count=0)
+        response = self.client.get(reverse('system_activity', args=['shaolin-db']))
+        self.assertTrue(response.context['charts'][1]['empty'])
+        self.assertContains(response, 'Pull Requests Merged and Issues Closed per Week</h2>')
+        self.assertContains(response, 'No Activity', count=1)
+        self.assertNotContains(response, 'data-dbdb-chart="chart-prs-issues-data"')
+        self.assertContains(response, 'data-dbdb-chart="chart-commits-data"')
+        # No snapshot history at all: the same
+        self.info.snapshots.all().delete()
+        response = self.client.get(reverse('system_activity', args=['shaolin-db']))
+        self.assertContains(response, 'No Activity', count=1)
+
     def test_activity_page(self):
         response = self.client.get(reverse('system_activity', args=['shaolin-db']))
         self.assertEqual(response.status_code, 200)
@@ -560,6 +574,7 @@ class ActivityPagesTestCase(TestCase):
         self.assertTrue(all(isinstance(v, int) for v in prs['data']))
         self.assertLessEqual(abs(sum(prs['data']) - 3), 1)
         self.assertEqual([s['slot'] for s in response.context['charts'][1]['series']], [1, 2])
+        self.assertNotContains(response, 'No Activity')
         self.assertEqual(response.context['busiest']['commits'], 5)
         self.assertEqual(response.context['recent'][0]['week'], this_week - timedelta(weeks=1))
         self.assertEqual(response.context['recent'][0]['commits'], 2)

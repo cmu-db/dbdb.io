@@ -25,7 +25,11 @@
         <div id="{{ chart.id }}" class="entry-section">
             <h2>{{ chart.title }}</h2>
             <hr class="sec-rule">
+            {% if chart.empty %}
+            <p class="text-muted mb-0">No Activity</p>
+            {% else %}
             {% include "components/_chart.html" with chart=chart in_section=True %}
+            {% endif %}
         </div>
         {% endfor %}
 
