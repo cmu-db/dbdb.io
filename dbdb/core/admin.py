@@ -646,7 +646,7 @@ class RepositoryInfoAdmin(CitationUrlAutocompleteMixin, admin.ModelAdmin):
     list_display = ('sourcerepo_url', 'enabled', 'sourcerepo_url__url', 'last_snapshot', 'snapshot_count',
                     'current__last_commit_timestamp', 'activity_level', 'activity_percentile',
                     'commits_last_90d', 'agent_commits_last_year', 'modified')
-    list_filter = ('enabled', 'activity_level', 'last_snapshot', 'modified')
+    list_filter = ('enabled', 'activity_level', 'source_kind', 'last_snapshot', 'modified')
     readonly_fields = ('created', 'modified', 'last_snapshot', 'current',
                        'activity_updated', 'activity_branch', 'activity_rules_hash', 'commits_last_90d',
                        'commits_last_year', 'agent_commits_last_year', 'authors_last_year',

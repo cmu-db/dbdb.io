@@ -171,6 +171,19 @@ class RepoCollector(ABC):
             self._repo.git.fetch('origin')
         self.log.debug("fetch_latest: fetch complete")
 
+    def _clone_dir(self, url: str) -> str:
+        """Local clone directory for *url*: <CLONE_ROOT>/org/repo, from the last two URL path components."""
+        from urllib.parse import urlparse
+
+        path_parts = [p for p in urlparse(url).path.strip('/').split('/') if p]
+        if path_parts and path_parts[-1].endswith('.git'):
+            path_parts[-1] = path_parts[-1][:-4]
+        if len(path_parts) >= 2:
+            name = '/'.join(path_parts[-2:])
+        else:
+            name = path_parts[-1] if path_parts else url.rstrip('/').split('/')[-1]
+        return os.path.join(self._CLONE_ROOT, name)
+
     def clone_url(
         self,
         url: str,
@@ -192,20 +205,9 @@ class RepoCollector(ABC):
         Call with all_branches=True to clone every branch (for email harvesting).
         The clone is only removed on instance destruction when delete_on_exit=True.
         """
-        from urllib.parse import urlparse
         import git as gitpkg
 
-        # Derive a stable org/repo name from the last two URL path components.
-        parsed = urlparse(url)
-        path_parts = [p for p in parsed.path.strip('/').split('/') if p]
-        if path_parts and path_parts[-1].endswith('.git'):
-            path_parts[-1] = path_parts[-1][:-4]
-        if len(path_parts) >= 2:
-            name = '/'.join(path_parts[-2:])
-        else:
-            name = path_parts[-1] if path_parts else url.rstrip('/').split('/')[-1]
-
-        repo_dir = os.path.join(self._CLONE_ROOT, name)
+        repo_dir = self._clone_dir(url)
         os.makedirs(os.path.dirname(repo_dir), exist_ok=True)
 
         self._repo_dir = repo_dir
@@ -576,7 +578,9 @@ class RepoCollector(ABC):
     def _parse_dt(s: str | None) -> datetime | None:
         if not s:
             return None
-        return datetime.fromisoformat(s.replace('Z', '+00:00')).astimezone(UTC)
+        dt = datetime.fromisoformat(s.replace('Z', '+00:00'))
+        # API timestamps without a zone (SourceForge's) are UTC, not the server's local time
+        return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
 
     @staticmethod
     def _link_last_page(response: requests.Response) -> int | None:

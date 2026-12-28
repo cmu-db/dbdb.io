@@ -22,9 +22,7 @@ jobs:
           version: "latest"
 
       - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libcairo2 postgresql
+        run: scripts/install_packages.sh postgresql
 
       - name: Setup PostgreSQL
         run: |

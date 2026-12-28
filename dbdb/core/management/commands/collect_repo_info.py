@@ -13,6 +13,7 @@ from django.contrib.auth import get_user_model
 from dbdb.core.models import AttributeOption, RepositoryInfo, RepositorySnapshot, SystemVersion, SystemVersionCodingAgent
 from dbdb.core.utils.repositories import activity
 from dbdb.core.utils.repositories.rules import CommitRules
+from dbdb.core.utils.repositories.sourceforge import NoSourceRepository
 from dbdb.core.utils.repository import check_abandoned, check_resurrection, fetch_snapshot_data, get_collector, scan_coding_agents
 from dbdb.core.utils.versions import clone_system_version, finalize_new_version
 
@@ -389,6 +390,8 @@ class Command(DbdbBaseCommand):
                                 f"  coding_agent {'added' if created else 'updated'}: "
                                 f"{agent.name}  {agent_citation.url if agent_citation else '(no url)'}"
                             )
+                except NoSourceRepository as exc:
+                    self.stdout.write(f"  coding agents: skipped ({exc})")
                 except Exception as exc:
                     self.stderr.write(f"  WARNING — coding agent scan failed: {exc}")
                     LOG.warning("Coding agent scan failed for %s: %s", citation.url, exc)
@@ -401,6 +404,8 @@ class Command(DbdbBaseCommand):
                                            pull=no_agents and not no_collect,
                                            backfill=options['activity_backfill'],
                                            rules=commit_rules)
+                except NoSourceRepository as exc:
+                    self.stdout.write(f"  activity: skipped ({exc})")
                 except Exception as exc:
                     self.stderr.write(f"  WARNING — activity collection failed: {exc}")
                     LOG.warning("Activity collection failed for %s: %s", citation.url, exc)

@@ -5,9 +5,12 @@
 ## Installation
 
 ```bash
-sudo apt-get install build-essential libffi-dev libpq-dev python3-dev postgresql-common-dev libcairo2
+scripts/install_packages.sh
 uv sync
 ```
+
+`scripts/install_packages.sh` installs the system packages (with `sudo`), including `git-svn` and
+`cvs-fast-export`, which `collect_repo_info` uses to convert SourceForge SVN and CVS repositories to git.
 
 ## Running the development server
 

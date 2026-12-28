@@ -89,6 +89,10 @@ def get_collector(citation_url: CitationUrl) -> RepoCollector:
         return GenericGitCollector()
     cls, token_key = _REGISTRY[host]
     token = (getattr(settings, token_key, '') or None) if token_key else None
+    if cls is SourceForgeCollector:
+        # The project's stored source choice (git/svn/cvs/files); unsaved URLs discover it each time
+        repo_info = RepositoryInfo.objects.filter(sourcerepo_url_id=citation_url.pk).first() if citation_url.pk else None
+        return cls(token=token, repo_info=repo_info)
     return cls(token=token)
 
 

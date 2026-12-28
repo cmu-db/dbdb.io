@@ -281,6 +281,12 @@ DBDB_SOURCEREPO_DIRECTORY = env('DBDB_SOURCEREPO_DIRECTORY', default='/tmp/dbdb/
 GITHUB_API_TOKEN   = env('GITHUB_API_TOKEN',   default='')
 GITLAB_API_TOKEN   = env('GITLAB_API_TOKEN',   default='')
 CODEBERG_API_TOKEN = env('CODEBERG_API_TOKEN', default='')
+# SourceForge projects are converted to git (repositories/sourceforge.py): limits for
+# git-svn / cvs-fast-export runs and for the CVS archive zips they download
+SOURCEFORGE_CONVERT_TIMEOUT      = env.int('SOURCEFORGE_CONVERT_TIMEOUT', default=4 * 3600)   # seconds per command
+SOURCEFORGE_MAX_DOWNLOAD_BYTES   = env.int('SOURCEFORGE_MAX_DOWNLOAD_BYTES', default=1 << 30)
+SOURCEFORGE_MAX_EXTRACT_BYTES    = env.int('SOURCEFORGE_MAX_EXTRACT_BYTES', default=4 << 30)
+SOURCEFORGE_MAX_ARCHIVE_FILES    = env.int('SOURCEFORGE_MAX_ARCHIVE_FILES', default=200_000)
 
 # Repository activity classification (High / Medium / Low / Inactive), computed by
 # `collect_repo_info --activity` from weekly commit counts on each repo's
