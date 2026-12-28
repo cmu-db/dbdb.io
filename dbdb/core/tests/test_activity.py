@@ -546,10 +546,11 @@ class ActivityPagesTestCase(TestCase):
         # Stacked Other / Coding Agent / Bot bars, with the authors line on its own
         self.assertTrue(commits['stacked'])
         self.assertEqual([(s['label'], s['kind'], s['slot']) for s in commits['series']],
-                         [('Other', 'bar', 1), ('Coding Agent', 'bar', 3), ('Bot', 'bar', 5), ('Authors', 'line', 2)])
+                         [('Human/Unattributed Commits', 'bar', 1), ('Coding Agent Commits', 'bar', 3),
+                          ('Bot Commits', 'bar', 5), ('Unique Authors', 'line', 2)])
         # The current, unfinished week (5 commits) is left out
         self.assertEqual([sum(s['data']) for s in commits['series'][:3]], [7, 2, 1])
-        self.assertContains(response, 'Other means no bot or coding-agent attribution was found in the commit.')
+        self.assertNotContains(response, 'Other means no bot')
         self.assertContains(response, '<dt>Coding Agent Commits</dt><dd>3 (25%) in the last year</dd>')
         this_week = activity.week_start(timezone.now())
         self.assertEqual(commits['labels'][-1], (this_week - timedelta(weeks=1)).isoformat())

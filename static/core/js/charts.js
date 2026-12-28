@@ -248,7 +248,7 @@
             Object.assign(ds, datasetStyle(spec.series[i], p));
         });
         o.plugins.legend.labels.color = p.text;
-        o.plugins.legend.labels.font = { family: p.sans };
+        o.plugins.legend.labels.font = { family: p.sans, size: 14 };
         Object.assign(o.plugins.tooltip, {
             backgroundColor: p.surface, borderColor: p.border, borderWidth: 1,
             titleColor: p.text, bodyColor: p.text, cornerRadius: 0,
@@ -337,7 +337,14 @@
                 plugins: {
                     // Never fall back to Chart.js's own palette
                     colors: { enabled: false },
-                    legend: { display: spec.series.length >= 2, position: 'bottom', labels: { boxWidth: 12, boxHeight: 12 } },
+                    legend: {
+                        display: spec.series.length >= 2, position: 'bottom',
+                        labels: {
+                            boxWidth: 12, boxHeight: 12,
+                            // Series order, not draw order (which puts lines first)
+                            sort: function (a, b) { return a.datasetIndex - b.datasetIndex; }
+                        }
+                    },
                     tooltip: {
                         callbacks: {
                             title: function (items) {

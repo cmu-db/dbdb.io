@@ -26,11 +26,6 @@
             <h2>{{ chart.title }}</h2>
             <hr class="sec-rule">
             {% include "components/_chart.html" with chart=chart in_section=True %}
-            {% if chart.id == 'commits' %}
-            <p class="small text-muted mt-2 mb-0">
-                Other means no bot or coding-agent attribution was found in the commit.
-            </p>
-            {% endif %}
         </div>
         {% endfor %}
 

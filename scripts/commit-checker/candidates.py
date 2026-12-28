@@ -51,7 +51,7 @@ CANDIDATES = [
 
     # ── agents with no named product ────────────────────────────────────
     {'section': 'Agents with no named product', 'id': 'G1', 'kind': 'agent', 'agent': '*', 'target': 'author_name',
-     'key': '', 'pattern': r'^(?:groene ai|actuele ai|blau-ai|turso agent|perfloop agent|pi-agent|libdb agent|'
+     'key': '', 'pattern': r'^(?:actuele ai|blau-ai|turso agent|perfloop agent|pi-agent|libdb agent|'
                            r'clickgapai|clickgap (?:ai )?bot)$', 'note': 'Named agent accounts'},
     {'section': 'Agents with no named product', 'id': 'G2', 'kind': 'agent', 'agent': '*', 'target': 'trailer',
      'key': r'ai-use', 'pattern': r'level', 'note': 'ReadySet AI-Use: level:N'},

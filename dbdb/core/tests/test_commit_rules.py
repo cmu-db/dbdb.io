@@ -239,6 +239,10 @@ class CommitRuleModelTestCase(TestCase):
             ('Method Man', 'm@x', [('Co-authored-by', 'Junie <junie@jetbrains.com>')], 'junie'),
             ('U-God', 'u@x', [('Generated-by', 'Grok Build (Auto agent)')], 'grok'),
             ('U-God', 'u@x', [('Co-authored-by', 'Grok')], 'grok'),
+            ('Groene AI', '270696204+groeneai@users.noreply.github.com', [], 'groeneai'),
+            ('Masta Killa', 'ci-robots+groeneai_bot@clickhouse.com', [], 'groeneai'),
+            ('Masta Killa', 'mk@x', [('Co-authored-by', 'Groene AI <ci-robots+groeneai_bot@clickhouse.com>')],
+             'groeneai'),
         ]
         for name, email, trailers, slug in cases:
             match = rules.classify(name, email, trailers)
@@ -256,6 +260,10 @@ class CommitRuleModelTestCase(TestCase):
             self.assertEqual([a.slug for a in credited], ['grok'], trailer)
         credited = rules.agents('U-God', 'u@x', [('Co-authored-by', 'Cursor <cursoragent@cursor.com>')])
         self.assertEqual([a.slug for a in credited], ['cursor'])
+        # Groene AI commits co-authored by Claude credit both agents
+        credited = rules.agents('Groene AI', '270696204+groeneai@users.noreply.github.com',
+                                [('Co-Authored-By', 'Claude Opus 5.5 <noreply@anthropic.com>')])
+        self.assertEqual(sorted(a.slug for a in credited), ['claude', 'groeneai'])
         # xAI employees and Elasticsearch's GROK processor are not Grok commits
         self.assertEqual(rules.classify('Mikhail', 'm@x.ai', [('Signed-off-by', 'Mikhail <m@x.ai>')]).kind, OTHER)
 

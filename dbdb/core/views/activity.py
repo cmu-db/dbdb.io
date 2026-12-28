@@ -174,10 +174,10 @@ class SystemActivityView(MetadataMixin, View):
         # Stacked: Other + Coding Agent + Bot = every commit that week
         charts = [build_chart(
             'commits', 'bar', 'Commits per Week', labels,
-            [Series('Other', [c - agent.get(w, 0) - bot.get(w, 0) for w, c in series], slot=1),
-             Series('Coding Agent', [agent.get(w, 0) for w in labels], slot=3),
-             Series('Bot', [bot.get(w, 0) for w in labels], slot=5),
-             Series('Authors', [authors.get(w, 0) for w in labels], kind='line', slot=2)],
+            [Series('Human/Unattributed Commits', [c - agent.get(w, 0) - bot.get(w, 0) for w, c in series], slot=1),
+             Series('Coding Agent Commits', [agent.get(w, 0) for w in labels], slot=3),
+             Series('Bot Commits', [bot.get(w, 0) for w in labels], slot=5),
+             Series('Unique Authors', [authors.get(w, 0) for w in labels], kind='line', slot=2)],
             x_format='week', x_label='Week', stacked=True,
         )]
         if merged or closed:
