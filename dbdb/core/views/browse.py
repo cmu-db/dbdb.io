@@ -806,7 +806,7 @@ class BrowseView(MetadataMixin, View):
             pass
         if search_end_min.isdigit():
             sqs = sqs.filter(end_year__gte=int(search_end_min))
-            if search_start_min or search_start_max:
+            if search_start_min.isdigit() or search_start_max.isdigit():
                 title_parts[-1] += f' and Ended in {search_end_min}'
             else:
                 title_parts.append(f'Ended in {search_end_min}')
@@ -814,7 +814,7 @@ class BrowseView(MetadataMixin, View):
         if search_end_max.isdigit():
             sqs = sqs.filter(end_year__lte=int(search_end_max))
             if search_end_min.isdigit():
-                title_parts[1] += f'-{search_end_max}'
+                title_parts[-1] += f'-{search_end_max}'
             else:
                 title_parts.append(f'Ended Before {search_end_max}')
             pass
