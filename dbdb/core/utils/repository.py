@@ -197,7 +197,7 @@ def scan_coding_agent_stats(
     return collector.get_coding_agent_stats(since=since)
 
 
-def check_abandoned(system:System, *, inactivity_days: int = 1095) -> bool:
+def check_abandoned(system:System, *, inactivity_weeks: int | None = None) -> bool:
     """
     Determine whether a system's source repository appears abandoned and, if
     so, record that conclusion as a new SystemVersion.
@@ -206,7 +206,8 @@ def check_abandoned(system:System, *, inactivity_days: int = 1095) -> bool:
     1. No new activity between the two most recent RepositorySnapshots
        (commit_count and merged_pr_count are unchanged).
     2. The most recent commit predates the current time by at least
-       ``inactivity_days``.
+       ``inactivity_weeks`` (default: settings.REPO_ACTIVITY_INACTIVE_WEEKS,
+       the same threshold that makes a repo's activity level Inactive).
 
     If abandoned:
     - Creates a new SystemVersion copied from the current one.
@@ -260,7 +261,9 @@ def check_abandoned(system:System, *, inactivity_days: int = 1095) -> bool:
     # Condition 2 — last commit is older than the inactivity threshold
     if not latest.last_commit_timestamp:
         return False
-    cutoff = timezone.now() - timedelta(days=inactivity_days)
+    if inactivity_weeks is None:
+        inactivity_weeks = settings.REPO_ACTIVITY_INACTIVE_WEEKS
+    cutoff = timezone.now() - timedelta(weeks=inactivity_weeks)
     if latest.last_commit_timestamp > cutoff:
         return False
 

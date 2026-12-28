@@ -15,7 +15,7 @@ from dbdb.core.utils.versions import clone_system_version, finalize_new_version
 
 User = get_user_model()
 
-INACTIVITY_DAYS = 365
+INACTIVITY_WEEKS = 52
 
 
 # ==============================================
@@ -47,52 +47,52 @@ class CheckAbandonedTestCase(TestCase):
         self.sv.sourcerepo_url = None
         self.sv.save(update_fields=['sourcerepo_url'])
         with self.assertRaises(ValueError):
-            check_abandoned(self.system, inactivity_days=INACTIVITY_DAYS)
+            check_abandoned(self.system, inactivity_weeks=INACTIVITY_WEEKS)
 
     def test_raises_when_no_repo_info(self):
         citation = CitationUrl.objects.create(url='https://github.com/dbdb-test/norepo')
         self.sv.sourcerepo_url = citation
         self.sv.save(update_fields=['sourcerepo_url'])
         with self.assertRaises(ValueError):
-            check_abandoned(self.system, inactivity_days=INACTIVITY_DAYS)
+            check_abandoned(self.system, inactivity_weeks=INACTIVITY_WEEKS)
 
     def test_returns_false_with_no_snapshots(self):
         self._make_repo()
-        self.assertFalse(check_abandoned(self.system, inactivity_days=INACTIVITY_DAYS))
+        self.assertFalse(check_abandoned(self.system, inactivity_weeks=INACTIVITY_WEEKS))
 
     def test_returns_false_with_one_snapshot(self):
         _, repo_info = self._make_repo()
-        old_ts = timezone.now() - datetime.timedelta(days=INACTIVITY_DAYS + 10)
+        old_ts = timezone.now() - datetime.timedelta(weeks=INACTIVITY_WEEKS + 2)
         self._make_snapshot(repo_info, commit_count=100, merged_pr_count=10,
                             last_commit_timestamp=old_ts)
-        self.assertFalse(check_abandoned(self.system, inactivity_days=INACTIVITY_DAYS))
+        self.assertFalse(check_abandoned(self.system, inactivity_weeks=INACTIVITY_WEEKS))
 
     def test_returns_false_when_commit_count_differs(self):
         _, repo_info = self._make_repo()
-        old_ts = timezone.now() - datetime.timedelta(days=INACTIVITY_DAYS + 10)
+        old_ts = timezone.now() - datetime.timedelta(weeks=INACTIVITY_WEEKS + 2)
         self._make_snapshot(repo_info, commit_count=100, merged_pr_count=10,
                             last_commit_timestamp=old_ts)
         self._make_snapshot(repo_info, commit_count=101, merged_pr_count=10,
                             last_commit_timestamp=old_ts)
-        self.assertFalse(check_abandoned(self.system, inactivity_days=INACTIVITY_DAYS))
+        self.assertFalse(check_abandoned(self.system, inactivity_weeks=INACTIVITY_WEEKS))
 
     def test_returns_false_when_last_commit_recent(self):
         _, repo_info = self._make_repo()
-        old_ts = timezone.now() - datetime.timedelta(days=INACTIVITY_DAYS + 10)
+        old_ts = timezone.now() - datetime.timedelta(weeks=INACTIVITY_WEEKS + 2)
         self._make_snapshot(repo_info, commit_count=100, merged_pr_count=10,
                             last_commit_timestamp=old_ts)
         self._make_snapshot(repo_info, commit_count=100, merged_pr_count=10,
                             last_commit_timestamp=timezone.now() - datetime.timedelta(days=10))
-        self.assertFalse(check_abandoned(self.system, inactivity_days=INACTIVITY_DAYS))
+        self.assertFalse(check_abandoned(self.system, inactivity_weeks=INACTIVITY_WEEKS))
 
     def test_marks_abandoned_when_stale_and_inactive(self):
         _, repo_info = self._make_repo()
-        old_ts = timezone.now() - datetime.timedelta(days=INACTIVITY_DAYS + 10)
+        old_ts = timezone.now() - datetime.timedelta(weeks=INACTIVITY_WEEKS + 2)
         self._make_snapshot(repo_info, commit_count=100, merged_pr_count=10,
                             last_commit_timestamp=old_ts)
         self._make_snapshot(repo_info, commit_count=100, merged_pr_count=10,
                             last_commit_timestamp=old_ts)
-        self.assertTrue(check_abandoned(self.system, inactivity_days=INACTIVITY_DAYS))
+        self.assertTrue(check_abandoned(self.system, inactivity_weeks=INACTIVITY_WEEKS))
 
         new_sv = SystemVersion.objects.get(system=self.system, is_current=True)
         self.assertIn(self.abandoned_tag, new_sv.tags.all())
@@ -101,12 +101,22 @@ class CheckAbandonedTestCase(TestCase):
         repo_info.refresh_from_db()
         self.assertFalse(repo_info.enabled)
 
+    def test_threshold_defaults_to_activity_inactive_weeks(self):
+        _, repo_info = self._make_repo()
+        ts = timezone.now() - datetime.timedelta(weeks=30)
+        for _ in range(2):
+            self._make_snapshot(repo_info, commit_count=100, merged_pr_count=10, last_commit_timestamp=ts)
+        with self.settings(REPO_ACTIVITY_INACTIVE_WEEKS=40):
+            self.assertFalse(check_abandoned(self.system))
+        with self.settings(REPO_ACTIVITY_INACTIVE_WEEKS=26):
+            self.assertTrue(check_abandoned(self.system))
+
     def test_marks_abandoned_immediately_on_archival(self):
         _, repo_info = self._make_repo()
         archival_ts = timezone.now() - datetime.timedelta(days=30)
         self._make_snapshot(repo_info, archival_timestamp=archival_ts,
                             commit_count=100, merged_pr_count=10)
-        self.assertTrue(check_abandoned(self.system, inactivity_days=INACTIVITY_DAYS))
+        self.assertTrue(check_abandoned(self.system, inactivity_weeks=INACTIVITY_WEEKS))
 
         new_sv = SystemVersion.objects.get(system=self.system, is_current=True)
         self.assertIn(self.abandoned_tag, new_sv.tags.all())

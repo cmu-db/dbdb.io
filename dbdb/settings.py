@@ -281,28 +281,27 @@ DBDB_SOURCEREPO_DIRECTORY = env('DBDB_SOURCEREPO_DIRECTORY', default='/tmp/dbdb/
 GITHUB_API_TOKEN   = env('GITHUB_API_TOKEN',   default='')
 GITLAB_API_TOKEN   = env('GITLAB_API_TOKEN',   default='')
 CODEBERG_API_TOKEN = env('CODEBERG_API_TOKEN', default='')
-REPOSITORY_INACTIVITY_DAYS = 365 # 1 year seems to be enough
 
-# Git activity classification (High / Medium / Low / Inactive), computed by
+# Repository activity classification (High / Medium / Low / Inactive), computed by
 # `collect_repo_info --activity` from weekly commit counts on each repo's
 # default branch. Every value can be overridden in .env. Levels are stored, so
 # a change only shows up after re-ranking: ./manage.py collect_repo_info --classify-only
 # Score = (sum of weekly commits x 0.5^(weeks_ago / HALF_LIFE)) x authors^AUTHOR_EXPONENT,
 # then each repo's percentile among all classified repos picks its level.
-GIT_ACTIVITY_BACKFILL_WEEKS    = env.int('GIT_ACTIVITY_BACKFILL_WEEKS', default=104)     # history pulled on a repo's first run
-GIT_ACTIVITY_WINDOW_WEEKS      = env.int('GIT_ACTIVITY_WINDOW_WEEKS', default=52)        # weeks counted in the score
-GIT_ACTIVITY_HALF_LIFE_WEEKS   = env.float('GIT_ACTIVITY_HALF_LIFE_WEEKS', default=13)   # recency decay
-GIT_ACTIVITY_AUTHOR_EXPONENT   = env.float('GIT_ACTIVITY_AUTHOR_EXPONENT', default=0.5)  # 0.5 = sqrt(authors); 0 = ignore authors
-GIT_ACTIVITY_INACTIVE_WEEKS    = env.int('GIT_ACTIVITY_INACTIVE_WEEKS', default=26)      # no commits this long => Inactive
-GIT_ACTIVITY_HIGH_PERCENTILE   = env.int('GIT_ACTIVITY_HIGH_PERCENTILE', default=75)     # >= this => High
-GIT_ACTIVITY_MEDIUM_PERCENTILE = env.int('GIT_ACTIVITY_MEDIUM_PERCENTILE', default=40)   # >= this => Medium, else Low
-GIT_ACTIVITY_MIN_REPOS         = env.int('GIT_ACTIVITY_MIN_REPOS', default=20)           # fewer repos => no levels at all
+REPO_ACTIVITY_BACKFILL_WEEKS    = env.int('REPO_ACTIVITY_BACKFILL_WEEKS', default=104)     # history pulled on a repo's first run
+REPO_ACTIVITY_WINDOW_WEEKS      = env.int('REPO_ACTIVITY_WINDOW_WEEKS', default=52)        # weeks counted in the score
+REPO_ACTIVITY_HALF_LIFE_WEEKS   = env.float('REPO_ACTIVITY_HALF_LIFE_WEEKS', default=13)   # recency decay
+REPO_ACTIVITY_AUTHOR_EXPONENT   = env.float('REPO_ACTIVITY_AUTHOR_EXPONENT', default=0.5)  # 0.5 = sqrt(authors); 0 = ignore authors
+REPO_ACTIVITY_INACTIVE_WEEKS    = env.int('REPO_ACTIVITY_INACTIVE_WEEKS', default=52)      # no commits this long => Inactive (and abandoned with --check-abandoned)
+REPO_ACTIVITY_HIGH_PERCENTILE   = env.int('REPO_ACTIVITY_HIGH_PERCENTILE', default=75)     # >= this => High
+REPO_ACTIVITY_MEDIUM_PERCENTILE = env.int('REPO_ACTIVITY_MEDIUM_PERCENTILE', default=40)   # >= this => Medium, else Low
+REPO_ACTIVITY_MIN_REPOS         = env.int('REPO_ACTIVITY_MIN_REPOS', default=20)           # fewer repos => no levels at all
 # Display only (no re-ranking needed): weeks in the factbox sparkline, weeks
 # compared by the factbox's 90-day up/down arrow (this many complete weeks vs.
 # the same number before them), and rows in the activity page's Recent Weeks table.
-GIT_ACTIVITY_SPARKLINE_WEEKS    = env.int('GIT_ACTIVITY_SPARKLINE_WEEKS', default=52)
-GIT_ACTIVITY_TREND_WEEKS        = env.int('GIT_ACTIVITY_TREND_WEEKS', default=13)
-GIT_ACTIVITY_RECENT_TABLE_WEEKS = env.int('GIT_ACTIVITY_RECENT_TABLE_WEEKS', default=12)
+REPO_ACTIVITY_SPARKLINE_WEEKS    = env.int('REPO_ACTIVITY_SPARKLINE_WEEKS', default=52)
+REPO_ACTIVITY_TREND_WEEKS        = env.int('REPO_ACTIVITY_TREND_WEEKS', default=13)
+REPO_ACTIVITY_RECENT_TABLE_WEEKS = env.int('REPO_ACTIVITY_RECENT_TABLE_WEEKS', default=12)
 # Bot and coding-agent commits are recognized by the CommitRule table (Django
 # admin → URL Management → Commit Rules), not by settings.
 

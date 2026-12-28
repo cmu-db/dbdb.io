@@ -39,7 +39,7 @@ def activity_context(repo_info, slug):
     # End at the last complete week: the current one has only just started, so
     # its near-empty bar would read as a sudden drop
     last_complete = timezone.now() - timedelta(weeks=1)
-    weeks = activity_utils.recent_weeks(repo_info, settings.GIT_ACTIVITY_SPARKLINE_WEEKS, today=last_complete)
+    weeks = activity_utils.recent_weeks(repo_info, settings.REPO_ACTIVITY_SPARKLINE_WEEKS, today=last_complete)
     trend, trend_title = activity_trend(weeks)
     return {
         'repo_info': repo_info,
@@ -52,12 +52,12 @@ def activity_context(repo_info, slug):
 
 
 def activity_trend(weeks):
-    """(+1 / -1 / 0, tooltip): the last GIT_ACTIVITY_TREND_WEEKS complete weeks vs. as many before.
+    """(+1 / -1 / 0, tooltip): the last REPO_ACTIVITY_TREND_WEEKS complete weeks vs. as many before.
 
     *weeks* is the factbox sparkline: [(week, commits), ...], oldest first,
     ending with the last complete week.
     """
-    n = settings.GIT_ACTIVITY_TREND_WEEKS
+    n = settings.REPO_ACTIVITY_TREND_WEEKS
     complete = [c for _, c in weeks]
     if n < 1 or len(complete) < 2 * n:
         return 0, ''
@@ -133,7 +133,7 @@ class SystemActivityView(MetadataMixin, View):
             'level_title': activity_title(repo_info),
             'ranges': [(key, RANGE_LABELS[key]) for key in RANGES],
             'range': range_key,
-            'inactive_weeks': settings.GIT_ACTIVITY_INACTIVE_WEEKS,
+            'inactive_weeks': settings.REPO_ACTIVITY_INACTIVE_WEEKS,
         }
         agent_year, year = repo_info.agent_commits_last_year, repo_info.commits_last_year
         if agent_year is not None and year:
@@ -212,7 +212,7 @@ class SystemActivityView(MetadataMixin, View):
                 'prs': merged.get(w),
                 'issues': closed.get(w),
             }
-            for w, c in reversed(series[-settings.GIT_ACTIVITY_RECENT_TABLE_WEEKS:])
+            for w, c in reversed(series[-settings.REPO_ACTIVITY_RECENT_TABLE_WEEKS:])
         ]
         return {
             'has_activity': True,

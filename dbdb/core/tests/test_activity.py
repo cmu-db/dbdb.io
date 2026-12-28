@@ -168,7 +168,7 @@ class ScoreTestCase(SimpleTestCase):
         self.assertAlmostEqual(activity.activity_score(weekly, 4, THIS_WEEK), 200)
         self.assertEqual(activity.activity_score(weekly, 0, THIS_WEEK), 0)
 
-    @override_settings(GIT_ACTIVITY_AUTHOR_EXPONENT=0, GIT_ACTIVITY_HALF_LIFE_WEEKS=1)
+    @override_settings(REPO_ACTIVITY_AUTHOR_EXPONENT=0, REPO_ACTIVITY_HALF_LIFE_WEEKS=1)
     def test_settings_change_exponent_and_half_life(self):
         weekly = {THIS_WEEK - timedelta(weeks=2): 100}
         self.assertAlmostEqual(activity.activity_score(weekly, 9, THIS_WEEK), 25)
@@ -186,7 +186,7 @@ class ScoreTestCase(SimpleTestCase):
         self.assertEqual(activity.level_for(75, True), Level.HIGH)
         self.assertEqual(activity.level_for(100, False), Level.INACTIVE)
 
-    @override_settings(GIT_ACTIVITY_HIGH_PERCENTILE=90, GIT_ACTIVITY_MEDIUM_PERCENTILE=10)
+    @override_settings(REPO_ACTIVITY_HIGH_PERCENTILE=90, REPO_ACTIVITY_MEDIUM_PERCENTILE=10)
     def test_cutoffs_come_from_settings(self):
         self.assertEqual(activity.level_for(89, True), Level.MEDIUM)
         self.assertEqual(activity.level_for(9, True), Level.LOW)
@@ -210,12 +210,12 @@ class SettingsCheckTestCase(SimpleTestCase):
         self.assertEqual(activity.settings_problems(), [])
         self.assertEqual(activity.check_settings(), [])
 
-    @override_settings(GIT_ACTIVITY_TREND_WEEKS=27)
+    @override_settings(REPO_ACTIVITY_TREND_WEEKS=27)
     def test_trend_must_fit_in_sparkline(self):
-        self.assertIn('GIT_ACTIVITY_TREND_WEEKS', activity.settings_problems()[0])
+        self.assertIn('REPO_ACTIVITY_TREND_WEEKS', activity.settings_problems()[0])
 
-    @override_settings(GIT_ACTIVITY_MEDIUM_PERCENTILE=80, GIT_ACTIVITY_HIGH_PERCENTILE=75,
-                       GIT_ACTIVITY_HALF_LIFE_WEEKS=0, GIT_ACTIVITY_INACTIVE_WEEKS=60)
+    @override_settings(REPO_ACTIVITY_MEDIUM_PERCENTILE=80, REPO_ACTIVITY_HIGH_PERCENTILE=75,
+                       REPO_ACTIVITY_HALF_LIFE_WEEKS=0, REPO_ACTIVITY_INACTIVE_WEEKS=60)
     def test_bad_values_warn(self):
         warnings = activity.check_settings()
         self.assertEqual(len(warnings), 3)
@@ -237,7 +237,7 @@ class TrendTestCase(SimpleTestCase):
         self.assertEqual(activity_trend(self._weeks([1] * 26)), (0, ''))
         self.assertEqual(activity_trend(self._weeks([1] * 10)), (0, ''))
 
-    @override_settings(GIT_ACTIVITY_TREND_WEEKS=2)
+    @override_settings(REPO_ACTIVITY_TREND_WEEKS=2)
     def test_trend_weeks_from_settings(self):
         from dbdb.core.views.activity import activity_trend
         self.assertEqual(activity_trend(self._weeks([9, 9, 1, 1, 3, 4])),
@@ -395,7 +395,8 @@ class CollectActivityTestCase(TestCase):
 # ==============================================
 # Classification
 # ==============================================
-@override_settings(GIT_ACTIVITY_MIN_REPOS=3)
+# Pinned below the 52-week default so 'ironman' (30 weeks quiet) is Inactive yet still scored
+@override_settings(REPO_ACTIVITY_MIN_REPOS=3, REPO_ACTIVITY_INACTIVE_WEEKS=26)
 class ClassifyTestCase(TestCase):
 
     def setUp(self):
@@ -427,19 +428,19 @@ class ClassifyTestCase(TestCase):
         self.assertIsNone(r['tical-2000'].activity_level)
         self.assertEqual(tally, {Level.INACTIVE: 2, Level.LOW: 2, Level.MEDIUM: 1, None: 2})
 
-    @override_settings(GIT_ACTIVITY_HIGH_PERCENTILE=70, GIT_ACTIVITY_INACTIVE_WEEKS=31)
+    @override_settings(REPO_ACTIVITY_HIGH_PERCENTILE=70, REPO_ACTIVITY_INACTIVE_WEEKS=31)
     def test_settings_change_levels(self):
         activity.classify_all(now=NOW)
         r = self._levels()
         self.assertEqual(r['cuban-linx'].activity_level, Level.HIGH)
         self.assertEqual(r['ironman'].activity_level, Level.HIGH)
 
-    @override_settings(GIT_ACTIVITY_MIN_REPOS=50)
+    @override_settings(REPO_ACTIVITY_MIN_REPOS=50)
     def test_too_few_repos_assigns_no_levels(self):
         activity.classify_all(now=NOW)
         self.assertFalse(RepositoryInfo.objects.filter(activity_level__isnull=False).exists())
 
-    @override_settings(GIT_ACTIVITY_MEDIUM_PERCENTILE=90)
+    @override_settings(REPO_ACTIVITY_MEDIUM_PERCENTILE=90)
     def test_bad_settings_refuse_to_classify(self):
         with self.assertRaises(ImproperlyConfigured):
             activity.classify_all(now=NOW)
@@ -464,7 +465,7 @@ class ClassifyTestCase(TestCase):
 # ==============================================
 # Pages
 # ==============================================
-@override_settings(GIT_ACTIVITY_MIN_REPOS=1, GIT_ACTIVITY_HIGH_PERCENTILE=50)
+@override_settings(REPO_ACTIVITY_MIN_REPOS=1, REPO_ACTIVITY_HIGH_PERCENTILE=50)
 class ActivityPagesTestCase(TestCase):
     fixtures = ['adminuser.json', 'core_features.json', 'core_attributes.json', 'core_system.json']
 
@@ -568,7 +569,7 @@ class ActivityPagesTestCase(TestCase):
         self.assertContains(response, 'class="btn btn-edit active" aria-current="true">1 Year</a>', html=False)
         self.assertNotContains(response, 'btn-solid')
         self.assertEqual(len(response.context['recent']), 12)
-        with self.settings(GIT_ACTIVITY_RECENT_TABLE_WEEKS=3, GIT_ACTIVITY_SPARKLINE_WEEKS=30):
+        with self.settings(REPO_ACTIVITY_RECENT_TABLE_WEEKS=3, REPO_ACTIVITY_SPARKLINE_WEEKS=30):
             self.assertEqual(len(self.client.get(reverse('system_activity', args=['shaolin-db'])).context['recent']), 3)
             weeks = self.client.get(reverse('system', args=['shaolin-db'])).context['activity']['weeks']
             self.assertEqual(len(weeks), 30)
