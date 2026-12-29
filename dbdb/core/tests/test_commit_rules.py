@@ -328,12 +328,17 @@ class _RepoMixin:
         self.addCleanup(shutil.rmtree, path, ignore_errors=True)
         repo = git.Repo.init(path, initial_branch='main')
         for when, name, email, message in commits:
-            stamp = f'@{int(when.timestamp())} +0000'
-            with repo.git.custom_environment(
-                    GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email, GIT_AUTHOR_DATE=stamp,
-                    GIT_COMMITTER_NAME=name, GIT_COMMITTER_EMAIL=email, GIT_COMMITTER_DATE=stamp):
-                repo.git.commit('--allow-empty', '-m', message)
+            self._commit(repo, when, name, email, message)
         return repo
+
+    @staticmethod
+    def _commit(repo, when, name, email, message):
+        # Explicit identity: CI runners have no git user.name/user.email configured
+        stamp = f'@{int(when.timestamp())} +0000'
+        with repo.git.custom_environment(
+                GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email, GIT_AUTHOR_DATE=stamp,
+                GIT_COMMITTER_NAME=name, GIT_COMMITTER_EMAIL=email, GIT_COMMITTER_DATE=stamp):
+            repo.git.commit('--allow-empty', '-m', message)
 
 
 class ScannerTestCase(_RepoMixin, TestCase):
@@ -380,8 +385,8 @@ class RefetchTestCase(_RepoMixin, TestCase):
         url = f'file://{upstream.working_dir}'
         with self.settings(DBDB_SOURCEREPO_DIRECTORY=root):
             GenericGitCollector().clone_url(url)
-            upstream.git.commit('--allow-empty', '-m',
-                                'A\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>')
+            self._commit(upstream, now, 'RZA', 'rza@wu.example',
+                         'A\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>')
             collector = GenericGitCollector()
             collector.clone_url(url)
             self.assertEqual(collector._repo.head.commit.hexsha, upstream.head.commit.hexsha)
