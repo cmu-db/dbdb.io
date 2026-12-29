@@ -49,6 +49,23 @@ def message_trailers(message: str) -> list[tuple[str, str]]:
 
 # ── default rules ─────────────────────────────────────────────────────────
 
+NOREPLY_NOTES = "Trailer names the agent with a noreply/bot email (e.g. versioned model names)"
+
+
+def noreply_email(slug: str) -> str:
+    """Regex for the rest of a trailer, after '<', that is an agent's noreply or bot address.
+
+    GitHub gives every person who hides their email <id+login@users.noreply.github.com>,
+    so that domain only counts for a [bot] account or the agent's own login: it keeps
+    "Isaac Abotsi <abotsi@users.noreply.github.com>" from crediting the Isaac agent
+    while "Copilot <175728472+Copilot@users.noreply.github.com>" still credits Copilot.
+    """
+    s = re.escape(slug.lower())
+    return (rf'(?:[^>]*\[bot\]'
+            rf'|(?![^>]*users\.noreply\.github\.com)[^>]*(?:noreply|no-reply)'
+            rf'|(?:\d+\+)?{s}@users\.noreply\.github\.com>)')
+
+
 def bot_rule_specs() -> list[dict]:
     """The bot rules the old GIT_ACTIVITY_BOT_AUTHORS setting implied: '[bot]' accounts
     plus dependabot, renovate and github-actions, in the author name or email."""
@@ -78,8 +95,7 @@ def agent_rule_specs(slug: str, name: str) -> list[dict]:
          'notes': "Commit author is the agent itself"},
         {**trailer, 'pattern': rf'^{ident}\s*<', 'notes': "Trailer name is exactly the agent"},
         {**trailer, 'pattern': rf'<[^<>@]*@[^<>]*{word}[^<>]*>', 'notes': "Trailer email domain names the agent"},
-        {**trailer, 'pattern': rf'^[^<]*{word}[^<]*<[^>]*(?:noreply|no-reply|\[bot\])',
-         'notes': "Trailer names the agent with a noreply/bot email (e.g. versioned model names)"},
+        {**trailer, 'pattern': rf'^[^<]*{word}[^<]*<{noreply_email(slug)}', 'notes': NOREPLY_NOTES},
         {**trailer, 'pattern': rf'^[^<]*{word}[^<]*$', 'notes': "Bare trailer value (no email) names the agent"},
     ]
 
