@@ -276,7 +276,24 @@ def color_to_hex(rgb: tuple[int, int, int]) -> str:
 MASCOT_ATTRIBUTE_SLUG = 'logo-mascot'
 
 # Mascot and category of a logo that is only text, with no separate symbol
-WORDMARK = 'wordmark'
+MASCOT_WORDMARK = 'wordmark'
+
+# Category of a logo whose symbol is a stylized letter or monogram (its mascot is the letter)
+MASCOT_LETTER = 'letter'
+
+# Categories whose mascot is never displayed alongside the category name: the
+# category already says everything (e.g. the mascot 'S' of a Letter logo)
+MASCOT_HIDDEN_CATEGORIES = frozenset({MASCOT_WORDMARK, MASCOT_LETTER})
+
+
+def display_mascot(mascot: str, category_slug: str = '', category_name: str = '') -> str:
+    """The mascot to show next to its category, or '' when it would only repeat the
+    category (e.g. 'bird' in Bird) or the category hides its mascot (wordmark, letter)."""
+    if not mascot or category_slug in MASCOT_HIDDEN_CATEGORIES:
+        return ''
+    if category_name and mascot.casefold() == category_name.casefold():
+        return ''
+    return mascot
 
 
 def load_mascot_categories() -> list[tuple[str, str]]:
@@ -295,9 +312,9 @@ def load_mascot_categories() -> list[tuple[str, str]]:
 MASCOT_ALIASES = {
     'cylinder': 'database',
     'database cylinder': 'database',
-    'text': WORDMARK,
-    'text only': WORDMARK,
-    'logotype': WORDMARK,
+    'text': MASCOT_WORDMARK,
+    'text only': MASCOT_WORDMARK,
+    'logotype': MASCOT_WORDMARK,
 }
 
 _NO_MASCOT = ('none', 'no', 'n/a', 'null', 'false')
@@ -356,9 +373,9 @@ def normalize_mascot(mascot) -> str:
 
 def normalize_mascot_category(category, mascot: str, slugs) -> str:
     """A slug from `slugs`, or '' when unknown or when there is no mascot."""
-    if mascot == WORDMARK:
+    if mascot == MASCOT_WORDMARK:
         # A text-only logo is always in the wordmark category, whatever the model picked
-        return WORDMARK if WORDMARK in slugs else ''
+        return MASCOT_WORDMARK if MASCOT_WORDMARK in slugs else ''
     category = str(category or '').strip().lower().replace(' ', '-')
     if not mascot or category not in slugs:
         return ''
@@ -438,7 +455,7 @@ def categorize_mascot(mascot: str, description: str = '', *, model: str, categor
     if not mascot or not categories:
         return ''
     slugs = [slug for slug, _ in categories]
-    if mascot == WORDMARK:
+    if mascot == MASCOT_WORDMARK:
         # No need to ask the model: a text-only logo is always in the wordmark category
         return normalize_mascot_category('', mascot, slugs)
     prompt = (

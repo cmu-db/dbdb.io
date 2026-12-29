@@ -48,9 +48,9 @@
                 {% endpartialdef %}
                 {% partialdef mascot %}
                     {# Same format as the Logo Mascot fact in system_view.html #}
-                    {% with cat=version.logo.mascot_category mascot=version.logo.mascot %}
+                    {% with cat=version.logo.mascot_category mascot=version.logo.display_mascot %}
                     {% if cat %}
-                    <span class="text-nowrap">{% if mascot and mascot|lower != cat.name|lower %}{{ mascot|title }} <span class="text-body-secondary mx-1">&middot;</span> {% endif %}{% browse_link "mascot" cat.slug "With a "|add:cat.name|add:" Logo Mascot" cat.name|title cat.icon %}</span>
+                    <span class="text-nowrap">{% if mascot %}{{ mascot|title }} <span class="text-body-secondary mx-1">&middot;</span> {% endif %}{% browse_link "mascot" cat.slug "With a "|add:cat.name|add:" Logo Mascot" cat.name|title cat.icon %}</span>
                     {% elif mascot %}
                     {{ mascot|title }}
                     {% else %}

@@ -267,6 +267,16 @@ class CategorizeMascotTestCase(TestCase):
         chat.assert_not_called()
 
 
+class DisplayMascotTestCase(TestCase):
+
+    def test_display_mascot(self):
+        self.assertEqual(logos.display_mascot('goshawk', 'bird', 'Bird'), 'goshawk')
+        self.assertEqual(logos.display_mascot('bird', 'bird', 'Bird'), '')
+        self.assertEqual(logos.display_mascot('wordmark', 'wordmark', 'Wordmark'), '')
+        self.assertEqual(logos.display_mascot('S', 'letter', 'Letter'), '')
+        self.assertEqual(logos.display_mascot('feather'), 'feather')
+
+
 class LogoModelTestCase(_MediaRootMixin, TestCase):
 
     def test_identical_contents_share_one_logo(self):
@@ -429,6 +439,17 @@ class SystemLogosViewTestCase(_MediaRootMixin, TestCase):
             self.assertContains(response, color)
 
 
+    def test_letter_mascot_not_shown(self):
+        logo, _ = self._logo(_png_bytes([(RED, 30)]))
+        Logo.objects.filter(pk=logo.pk).update(mascot='S', mascot_category=_category('letter'))
+        system = System.objects.create(name='Cappadonna DB', slug='cappadonna-db')
+        admin = get_user_model().objects.get(username='admin')
+        SystemVersion.objects.create(system=system, logo=logo, approved=True, is_current=True, creator=admin)
+        response = self.client.get(reverse('system_logos', args=['cappadonna-db']))
+        self.assertContains(response, 'href="/browse?mascot=letter"')
+        self.assertNotContains(response, 'S <span class="text-body-secondary mx-1">')
+
+
 class LogoPagesRenderTestCase(_MediaRootMixin, TestCase):
     """Pages that display logos render the shared Logo's image."""
 
@@ -513,6 +534,7 @@ class BrowseMascotFilterTestCase(_MediaRootMixin, TestCase):
                                               ('GZA DB', GREEN, 'hummingbird', 'bird'),
                                               ('U-God DB', BLUE, 'database', 'database'),
                                               ('Masta Killa DB', (0, 0, 0), 'wordmark', 'wordmark'),
+                                              ('Cappadonna DB', (0, 200, 200), 'S', 'letter'),
                                               ('Inspectah Deck DB', (200, 200, 0), '', '')):
             logo, _ = self._logo(_png_bytes([(color, 30)]), f'{name}.png')
             Logo.objects.filter(pk=logo.pk).update(mascot=mascot, mascot_category=_category(category))
@@ -541,13 +563,18 @@ class BrowseMascotFilterTestCase(_MediaRootMixin, TestCase):
         self.assertEqual(slugs, {self.slugs['RZA DB'], self.slugs['GZA DB'], self.slugs['U-God DB']})
         slugs, _ = self._browse('mascot=*')
         self.assertEqual(slugs, {self.slugs['RZA DB'], self.slugs['GZA DB'], self.slugs['U-God DB'],
-                                 self.slugs['Masta Killa DB']})
+                                 self.slugs['Masta Killa DB'], self.slugs['Cappadonna DB']})
 
     def test_wordmark_in_mascot_column(self):
         response, cells = self._mascot_cells('mascot=wordmark')
         self.assertEqual(set(cells), {self.slugs['Masta Killa DB']})
         self.assertEqual(cells[self.slugs['Masta Killa DB']]['category'], 'Wordmark')
         self.assertContains(response, '<i class="fa-solid fa-signature"></i>Wordmark', html=False)
+
+    def test_letter_mascot_hidden_in_mascot_column(self):
+        _, cells = self._mascot_cells('mascot=letter')
+        self.assertEqual(cells[self.slugs['Cappadonna DB']]['name'], '')
+        self.assertEqual(cells[self.slugs['Cappadonna DB']]['category'], 'Letter')
 
     def test_filter_panel_lists_categories(self):
         response = self.client.get(reverse('browse'))
@@ -684,6 +711,11 @@ class SystemViewLogoMascotTestCase(_MediaRootMixin, TestCase):
         self.assertContains(response, 'href="/browse?mascot=wordmark"')
         self.assertContains(response, 'fa-signature')
         self.assertNotContains(response, 'Wordmark <span class="text-body-secondary mx-1">')
+
+    def test_letter_mascot_not_shown(self):
+        response = self._set('S', 'letter')
+        self.assertContains(response, 'href="/browse?mascot=letter"')
+        self.assertNotContains(response, 'S <span class="text-body-secondary mx-1">')
 
     def test_hidden_without_category(self):
         response = self._set('feather', '')
