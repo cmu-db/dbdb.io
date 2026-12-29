@@ -405,6 +405,23 @@ class RefetchTestCase(_RepoMixin, TestCase):
             collector._repo.git.checkout('--quiet', '--detach', 'HEAD~1')
             self.assertFalse(collector.sync_local_branch())
 
+    def test_refetch_prunes_deleted_branch_blocking_new_one(self):
+        upstream = self._repo([(datetime.now(tz=UTC), 'Method Man', 'meth@wu.example', 'Tical')])
+        upstream.git.branch('inspectah/deck')
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        url = f'file://{upstream.working_dir}'
+        with self.settings(DBDB_SOURCEREPO_DIRECTORY=root):
+            GenericGitCollector().clone_url(url)
+            # Upstream deletes "inspectah/deck" and creates "inspectah/deck/uncontrolled"
+            upstream.git.branch('-D', 'inspectah/deck')
+            upstream.git.branch('inspectah/deck/uncontrolled')
+            collector = GenericGitCollector()
+            collector.clone_url(url)
+            names = {r.name for r in collector._repo.remotes.origin.refs}
+            self.assertIn('origin/inspectah/deck/uncontrolled', names)
+            self.assertNotIn('origin/inspectah/deck', names)
+
     def test_commit_only_fetch_is_recloned(self):
         upstream = self._repo([(datetime.now(tz=UTC), 'GZA', 'gza@wu.example', 'Liquid Swords')])
         sha = upstream.head.commit.hexsha

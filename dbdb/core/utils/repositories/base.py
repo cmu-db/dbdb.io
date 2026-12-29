@@ -162,13 +162,16 @@ class RepoCollector(ABC):
         When all_branches is True (default), fetches all remotes and all refs.
         When False, fetches only the configured refspecs for origin (typically
         just the default branch), which is faster for large repositories.
+
+        Both prune remote-tracking refs for branches deleted upstream; without
+        that a deleted branch "a/b" blocks fetching a new branch "a/b/c".
         """
         if all_branches:
             self.log.debug("fetch_latest: fetching all remotes in %s", self._repo_dir)
-            self._repo.git.fetch('--all')
+            self._repo.git.fetch('--all', '--prune')
         else:
             self.log.debug("fetch_latest: fetching origin (default branch) in %s", self._repo_dir)
-            self._repo.git.fetch('origin')
+            self._repo.git.fetch('--prune', 'origin')
         self.log.debug("fetch_latest: fetch complete")
         self.sync_local_branch()
 
