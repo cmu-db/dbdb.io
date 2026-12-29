@@ -1,13 +1,13 @@
 # stdlib imports
 # django imports
 import torch
-from django.core.management import BaseCommand
 from transformers import AutoModel, AutoTokenizer
 
+from dbdb.core.management.base import DbdbBaseCommand
 from dbdb.core.models import SystemFeature, SystemVersion
 
 
-class Command(BaseCommand):
+class Command(DbdbBaseCommand):
 
     #Mean Pooling - Take attention mask into account for correct averaging
     def mean_pooling(self, model_output, attention_mask):

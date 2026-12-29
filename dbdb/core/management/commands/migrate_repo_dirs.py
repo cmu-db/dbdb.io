@@ -15,8 +15,8 @@ import os
 from urllib.parse import urlparse
 
 from django.conf import settings
-from django.core.management.base import BaseCommand
 
+from dbdb.core.management.base import DbdbBaseCommand
 from dbdb.core.models import RepositoryInfo
 
 
@@ -39,10 +39,11 @@ def _new_path(clone_root: str, url: str) -> str:
     return os.path.join(clone_root, name)
 
 
-class Command(BaseCommand):
+class Command(DbdbBaseCommand):
     help = 'Rename existing repo clones from <repo> to <org>/<repo> layout (one-shot migration)'
 
     def add_arguments(self, parser):
+        super().add_arguments(parser)
         parser.add_argument(
             '--dry-run', action='store_true',
             help='Print what would be done without making any changes',

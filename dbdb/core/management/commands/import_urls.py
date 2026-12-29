@@ -1,9 +1,9 @@
 import logging
 import sys
 
-from django.core.management import BaseCommand
 from django.db import connection
 
+from dbdb.core.management.base import DbdbBaseCommand
 from dbdb.core.models import CitationUrl
 from dbdb.core.utils.citations import normalize_url
 
@@ -24,9 +24,10 @@ COPY_FIELDS = [
 ]
 
 
-class Command(BaseCommand):
+class Command(DbdbBaseCommand):
 
     def add_arguments(self, parser):
+        super().add_arguments(parser)
         parser.add_argument('table', metavar='TABLE',
                             help='Name of the source Postgres table (copy of core_citationurl)')
         return

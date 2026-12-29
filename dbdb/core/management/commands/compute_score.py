@@ -1,12 +1,10 @@
 # stdlib imports
-# django imports
-from django.core.management import BaseCommand
-
+from dbdb.core.management.base import DbdbBaseCommand
 from dbdb.core.models import SystemVersion
 from dbdb.core.views import EmptyFieldsView
 
 
-class Command(BaseCommand):
+class Command(DbdbBaseCommand):
 
     FIELD_REWARD = 10
     CITATION_REWARD = 5

@@ -1,13 +1,13 @@
-from django.core.management import BaseCommand
-
+from dbdb.core.management.base import DbdbBaseCommand
 from dbdb.core.models import System, SystemVersion
 from dbdb.core.utils.versions import is_spotlight_eligible
 
 
-class Command(BaseCommand):
+class Command(DbdbBaseCommand):
     help = "Recompute System.spotlight_eligible for all systems (or a single system)"
 
     def add_arguments(self, parser):
+        super().add_arguments(parser)
         parser.add_argument(
             'system', metavar='S', type=str, nargs='?',
             help='System keyword or numeric ID to process (default: all)')

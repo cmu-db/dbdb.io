@@ -1,14 +1,16 @@
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import CommandError
 from django.db import transaction
 
+from dbdb.core.management.base import DbdbBaseCommand
 from dbdb.core.models import Attribute, AttributeOption, Feature, FeatureOption, Organization, System
 from dbdb.core.utils.versions import clone_system_version, finalize_new_version
 
 
-class Command(BaseCommand):
+class Command(DbdbBaseCommand):
     help = 'Bulk-add an AttributeOption or FeatureOption to matching Systems via new SystemVersions'
 
     def add_arguments(self, parser):
+        super().add_arguments(parser)
         attr_grp = parser.add_argument_group('Attribute update (optional)')
         attr_grp.add_argument(
             '--attribute',

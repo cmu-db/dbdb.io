@@ -10,6 +10,7 @@ class Command(DbdbBaseCommand):
     )
 
     def add_arguments(self, parser):
+        super().add_arguments(parser)
         parser.add_argument(
             '--dry-run',
             action='store_true',

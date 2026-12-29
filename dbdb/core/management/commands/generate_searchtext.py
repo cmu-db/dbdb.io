@@ -1,12 +1,12 @@
-from django.core.management import BaseCommand
-
+from dbdb.core.management.base import DbdbBaseCommand
 from dbdb.core.models import SystemSearchText, SystemVersion
 from dbdb.core.utils.searchtext import generate_searchtext
 
 
-class Command(BaseCommand):
+class Command(DbdbBaseCommand):
 
     def add_arguments(self, parser):
+        super().add_arguments(parser)
         parser.add_argument('system', metavar='S', type=str, nargs='?',
                     help='System to force search text genration')
         return

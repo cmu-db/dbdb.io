@@ -1,13 +1,15 @@
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import CommandError
 from django.db import transaction
 
+from dbdb.core.management.base import DbdbBaseCommand
 from dbdb.core.models import Feature, FeatureOption, SystemFeature
 
 
-class Command(BaseCommand):
+class Command(DbdbBaseCommand):
     help = 'Replace "Object-Relational" with "Relational" in the Data Model feature across all SystemVersions'
 
     def add_arguments(self, parser):
+        super().add_arguments(parser)
         parser.add_argument(
             '--dry-run',
             action='store_true',
