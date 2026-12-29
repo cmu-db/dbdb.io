@@ -338,11 +338,12 @@ class RepoCollector(ABC):
     def _resolve_branch_ref(self, branch: str):
         """Return the best ref object for *branch*, or None if not found.
 
-        Tries the local branch name first (refs/heads/<branch>), then the
-        remote-tracking name (origin/<branch>).  Returns None when neither
+        Tries the remote-tracking name (origin/<branch>) first, since
+        fetch_latest() updates it but never moves the local branch, then the
+        local branch (refs/heads/<branch>).  Returns None when neither
         exists — callers should fall back to walking all refs.
         """
-        for name in (branch, f'origin/{branch}'):
+        for name in (f'origin/{branch}', branch):
             try:
                 return self._repo.refs[name]
             except IndexError:
