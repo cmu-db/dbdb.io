@@ -1,6 +1,7 @@
 """CommitRules: matching, defaults (parity with the old hardcoded checks), model, admin, command, scanners."""
 import importlib
 import io
+import os
 import re
 import shutil
 import tempfile
@@ -393,6 +394,16 @@ class RefetchTestCase(_RepoMixin, TestCase):
             self.assertTrue(collector.sync_local_branch())
             self.assertEqual(collector._repo.active_branch.name, 'main')
             self.assertEqual(collector._repo.head.commit.hexsha, upstream.head.commit.hexsha)
+
+            # HEAD naming an invalid ref, as a failed clone checkout leaves it
+            with open(os.path.join(collector._repo.git_dir, 'HEAD'), 'w') as fh:
+                fh.write('ref: refs/heads/.invalid\n')
+            self.assertTrue(collector.sync_local_branch())
+            self.assertEqual(collector._repo.active_branch.name, 'main')
+
+            # A truly detached HEAD is left alone
+            collector._repo.git.checkout('--quiet', '--detach', 'HEAD~1')
+            self.assertFalse(collector.sync_local_branch())
 
     def test_commit_only_fetch_is_recloned(self):
         upstream = self._repo([(datetime.now(tz=UTC), 'GZA', 'gza@wu.example', 'Liquid Swords')])

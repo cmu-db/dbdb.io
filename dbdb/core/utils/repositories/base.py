@@ -193,8 +193,10 @@ class RepoCollector(ABC):
 
         try:
             branch = self._repo.git.symbolic_ref('--quiet', '--short', 'HEAD')
-        except gitpkg.GitCommandError:  # detached HEAD (e.g. a single-commit fetch)
-            return False
+        except gitpkg.GitCommandError:
+            if resolve('HEAD'):     # detached HEAD (e.g. a single-commit fetch): leave it
+                return False
+            branch = '.invalid'     # HEAD names an invalid ref (a failed clone checkout)
         new = resolve(f'origin/{branch}')
         if new is None:
             try:
