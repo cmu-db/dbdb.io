@@ -1,6 +1,7 @@
 """CommitRules: matching, defaults (parity with the old hardcoded checks), model, admin, command, scanners."""
 import importlib
 import io
+import os
 import re
 import shutil
 import tempfile
@@ -327,12 +328,17 @@ class _RepoMixin:
         self.addCleanup(shutil.rmtree, path, ignore_errors=True)
         repo = git.Repo.init(path, initial_branch='main')
         for when, name, email, message in commits:
-            stamp = f'@{int(when.timestamp())} +0000'
-            with repo.git.custom_environment(
-                    GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email, GIT_AUTHOR_DATE=stamp,
-                    GIT_COMMITTER_NAME=name, GIT_COMMITTER_EMAIL=email, GIT_COMMITTER_DATE=stamp):
-                repo.git.commit('--allow-empty', '-m', message)
+            self._commit(repo, when, name, email, message)
         return repo
+
+    @staticmethod
+    def _commit(repo, when, name, email, message):
+        # Explicit identity: CI runners have no git user.name/user.email configured
+        stamp = f'@{int(when.timestamp())} +0000'
+        with repo.git.custom_environment(
+                GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email, GIT_AUTHOR_DATE=stamp,
+                GIT_COMMITTER_NAME=name, GIT_COMMITTER_EMAIL=email, GIT_COMMITTER_DATE=stamp):
+            repo.git.commit('--allow-empty', '-m', message)
 
 
 class ScannerTestCase(_RepoMixin, TestCase):
@@ -364,6 +370,80 @@ class ScannerTestCase(_RepoMixin, TestCase):
         CommitRule.objects.filter(agent=self.options['cursor']).update(enabled=False)
         _, stats = self.collector.get_coding_agent_stats()
         self.assertEqual({a.slug for a in stats}, {'claude'})
+
+
+class RefetchTestCase(_RepoMixin, TestCase):
+    """Re-using a clone moves its local branch to origin, so new upstream commits are scanned."""
+
+    def test_refetch_moves_local_branch(self):
+        options = _agent_options()
+        _seed_agent_rules(options)
+        now = datetime.now(tz=UTC)
+        upstream = self._repo([(now - timedelta(days=9), 'RZA', 'rza@wu.example', 'Start')])
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        url = f'file://{upstream.working_dir}'
+        with self.settings(DBDB_SOURCEREPO_DIRECTORY=root):
+            GenericGitCollector().clone_url(url)
+            self._commit(upstream, now, 'RZA', 'rza@wu.example',
+                         'A\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>')
+            collector = GenericGitCollector()
+            collector.clone_url(url)
+            self.assertEqual(collector._repo.head.commit.hexsha, upstream.head.commit.hexsha)
+            self.assertEqual(collector.get_coding_agent_commits('main'),
+                             {options['claude']: upstream.head.commit.hexsha})
+            self.assertFalse(collector.sync_local_branch())
+
+            # HEAD on a branch origin doesn't have (e.g. an unborn master): switch to origin/HEAD's
+            collector._repo.git.symbolic_ref('HEAD', 'refs/heads/cappadonna')
+            self.assertTrue(collector.sync_local_branch())
+            self.assertEqual(collector._repo.active_branch.name, 'main')
+            self.assertEqual(collector._repo.head.commit.hexsha, upstream.head.commit.hexsha)
+
+            # HEAD naming an invalid ref, as a failed clone checkout leaves it
+            with open(os.path.join(collector._repo.git_dir, 'HEAD'), 'w') as fh:
+                fh.write('ref: refs/heads/.invalid\n')
+            self.assertTrue(collector.sync_local_branch())
+            self.assertEqual(collector._repo.active_branch.name, 'main')
+
+            # A truly detached HEAD is left alone
+            collector._repo.git.checkout('--quiet', '--detach', 'HEAD~1')
+            self.assertFalse(collector.sync_local_branch())
+
+    def test_refetch_prunes_deleted_branch_blocking_new_one(self):
+        upstream = self._repo([(datetime.now(tz=UTC), 'Method Man', 'meth@wu.example', 'Tical')])
+        upstream.git.branch('inspectah/deck')
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        url = f'file://{upstream.working_dir}'
+        with self.settings(DBDB_SOURCEREPO_DIRECTORY=root):
+            GenericGitCollector().clone_url(url)
+            # Upstream deletes "inspectah/deck" and creates "inspectah/deck/uncontrolled"
+            upstream.git.branch('-D', 'inspectah/deck')
+            upstream.git.branch('inspectah/deck/uncontrolled')
+            collector = GenericGitCollector()
+            collector.clone_url(url)
+            names = {r.name for r in collector._repo.remotes.origin.refs}
+            self.assertIn('origin/inspectah/deck/uncontrolled', names)
+            self.assertNotIn('origin/inspectah/deck', names)
+
+    def test_commit_only_fetch_is_recloned(self):
+        upstream = self._repo([(datetime.now(tz=UTC), 'GZA', 'gza@wu.example', 'Liquid Swords')])
+        sha = upstream.head.commit.hexsha
+        upstream.git.config('uploadpack.allowReachableSHA1InWant', 'true')
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        url = f'file://{upstream.working_dir}'
+        with self.settings(DBDB_SOURCEREPO_DIRECTORY=root):
+            GenericGitCollector().clone_url(url, commit=sha)
+            again = GenericGitCollector()
+            again.clone_url(url, commit=sha)     # still commit-only: fetched in place
+            self.assertEqual(again._repo.commit(sha).message, 'Liquid Swords\n')
+            self.assertEqual(again._repo.remotes, [])
+            full = GenericGitCollector()
+            full.clone_url(url)
+            self.assertEqual([r.name for r in full._repo.remotes], ['origin'])
+            self.assertEqual(full._repo.head.commit.hexsha, sha)
 
 
 class CheckCommitRulesCommandTestCase(_RepoMixin, TestCase):

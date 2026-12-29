@@ -21,7 +21,7 @@ Each repo's mid-rank percentile of that score picks its level:
 
 Inactive is an absolute rule (a slow but maintained repo is never Inactive just
 because it ranks low), but inactive repos still count toward everyone else's
-percentile. All the knobs are GIT_ACTIVITY_* settings in dbdb/settings.py; they
+percentile. All the knobs are REPO_ACTIVITY_* settings in dbdb/settings.py; they
 are read at call time so tests can override them.
 """
 from __future__ import annotations
@@ -51,36 +51,36 @@ GIT_LOG_FORMAT = f'%H{_SEP}%ct{_SEP}%an{_SEP}%ae{_SEP}%B{_END}'
 # ── settings ──────────────────────────────────────────────────────────────
 
 def settings_problems() -> list[str]:
-    """Human-readable problems with the GIT_ACTIVITY_* settings ([] when they are usable)."""
+    """Human-readable problems with the REPO_ACTIVITY_* settings ([] when they are usable)."""
     problems = []
-    medium = settings.GIT_ACTIVITY_MEDIUM_PERCENTILE
-    high = settings.GIT_ACTIVITY_HIGH_PERCENTILE
+    medium = settings.REPO_ACTIVITY_MEDIUM_PERCENTILE
+    high = settings.REPO_ACTIVITY_HIGH_PERCENTILE
     if not 0 < medium < high <= 100:
         problems.append(
-            f"GIT_ACTIVITY_MEDIUM_PERCENTILE ({medium}) and GIT_ACTIVITY_HIGH_PERCENTILE ({high}) "
+            f"REPO_ACTIVITY_MEDIUM_PERCENTILE ({medium}) and REPO_ACTIVITY_HIGH_PERCENTILE ({high}) "
             f"must satisfy 0 < MEDIUM < HIGH <= 100")
-    if settings.GIT_ACTIVITY_HALF_LIFE_WEEKS <= 0:
-        problems.append(f"GIT_ACTIVITY_HALF_LIFE_WEEKS ({settings.GIT_ACTIVITY_HALF_LIFE_WEEKS}) must be > 0")
-    if settings.GIT_ACTIVITY_AUTHOR_EXPONENT < 0:
-        problems.append(f"GIT_ACTIVITY_AUTHOR_EXPONENT ({settings.GIT_ACTIVITY_AUTHOR_EXPONENT}) must be >= 0")
-    if settings.GIT_ACTIVITY_WINDOW_WEEKS < 1:
-        problems.append(f"GIT_ACTIVITY_WINDOW_WEEKS ({settings.GIT_ACTIVITY_WINDOW_WEEKS}) must be >= 1")
-    if not 1 <= settings.GIT_ACTIVITY_INACTIVE_WEEKS <= settings.GIT_ACTIVITY_WINDOW_WEEKS:
+    if settings.REPO_ACTIVITY_HALF_LIFE_WEEKS <= 0:
+        problems.append(f"REPO_ACTIVITY_HALF_LIFE_WEEKS ({settings.REPO_ACTIVITY_HALF_LIFE_WEEKS}) must be > 0")
+    if settings.REPO_ACTIVITY_AUTHOR_EXPONENT < 0:
+        problems.append(f"REPO_ACTIVITY_AUTHOR_EXPONENT ({settings.REPO_ACTIVITY_AUTHOR_EXPONENT}) must be >= 0")
+    if settings.REPO_ACTIVITY_WINDOW_WEEKS < 1:
+        problems.append(f"REPO_ACTIVITY_WINDOW_WEEKS ({settings.REPO_ACTIVITY_WINDOW_WEEKS}) must be >= 1")
+    if not 1 <= settings.REPO_ACTIVITY_INACTIVE_WEEKS <= settings.REPO_ACTIVITY_WINDOW_WEEKS:
         problems.append(
-            f"GIT_ACTIVITY_INACTIVE_WEEKS ({settings.GIT_ACTIVITY_INACTIVE_WEEKS}) must be between 1 and "
-            f"GIT_ACTIVITY_WINDOW_WEEKS ({settings.GIT_ACTIVITY_WINDOW_WEEKS})")
-    if settings.GIT_ACTIVITY_SPARKLINE_WEEKS < 1:
-        problems.append(f"GIT_ACTIVITY_SPARKLINE_WEEKS ({settings.GIT_ACTIVITY_SPARKLINE_WEEKS}) must be >= 1")
-    if not 1 <= 2 * settings.GIT_ACTIVITY_TREND_WEEKS <= settings.GIT_ACTIVITY_SPARKLINE_WEEKS:
+            f"REPO_ACTIVITY_INACTIVE_WEEKS ({settings.REPO_ACTIVITY_INACTIVE_WEEKS}) must be between 1 and "
+            f"REPO_ACTIVITY_WINDOW_WEEKS ({settings.REPO_ACTIVITY_WINDOW_WEEKS})")
+    if settings.REPO_ACTIVITY_SPARKLINE_WEEKS < 1:
+        problems.append(f"REPO_ACTIVITY_SPARKLINE_WEEKS ({settings.REPO_ACTIVITY_SPARKLINE_WEEKS}) must be >= 1")
+    if not 1 <= 2 * settings.REPO_ACTIVITY_TREND_WEEKS <= settings.REPO_ACTIVITY_SPARKLINE_WEEKS:
         problems.append(
-            f"GIT_ACTIVITY_TREND_WEEKS ({settings.GIT_ACTIVITY_TREND_WEEKS}) must be >= 1 and twice it must be "
-            f"at most GIT_ACTIVITY_SPARKLINE_WEEKS ({settings.GIT_ACTIVITY_SPARKLINE_WEEKS})")
-    if settings.GIT_ACTIVITY_RECENT_TABLE_WEEKS < 1:
-        problems.append(f"GIT_ACTIVITY_RECENT_TABLE_WEEKS ({settings.GIT_ACTIVITY_RECENT_TABLE_WEEKS}) must be >= 1")
-    if settings.GIT_ACTIVITY_BACKFILL_WEEKS < settings.GIT_ACTIVITY_WINDOW_WEEKS:
+            f"REPO_ACTIVITY_TREND_WEEKS ({settings.REPO_ACTIVITY_TREND_WEEKS}) must be >= 1 and twice it must be "
+            f"at most REPO_ACTIVITY_SPARKLINE_WEEKS ({settings.REPO_ACTIVITY_SPARKLINE_WEEKS})")
+    if settings.REPO_ACTIVITY_RECENT_TABLE_WEEKS < 1:
+        problems.append(f"REPO_ACTIVITY_RECENT_TABLE_WEEKS ({settings.REPO_ACTIVITY_RECENT_TABLE_WEEKS}) must be >= 1")
+    if settings.REPO_ACTIVITY_BACKFILL_WEEKS < settings.REPO_ACTIVITY_WINDOW_WEEKS:
         problems.append(
-            f"GIT_ACTIVITY_BACKFILL_WEEKS ({settings.GIT_ACTIVITY_BACKFILL_WEEKS}) must be >= "
-            f"GIT_ACTIVITY_WINDOW_WEEKS ({settings.GIT_ACTIVITY_WINDOW_WEEKS})")
+            f"REPO_ACTIVITY_BACKFILL_WEEKS ({settings.REPO_ACTIVITY_BACKFILL_WEEKS}) must be >= "
+            f"REPO_ACTIVITY_WINDOW_WEEKS ({settings.REPO_ACTIVITY_WINDOW_WEEKS})")
     return problems
 
 
@@ -88,7 +88,7 @@ def check_settings(app_configs=None, **kwargs):
     """Django system check: warn (not fail) so a typo in .env can't take the site down."""
     from django.core.checks import Warning
     return [
-        Warning(problem, hint="Fix the GIT_ACTIVITY_* values in .env or dbdb/settings.py.", id='core.W001')
+        Warning(problem, hint="Fix the REPO_ACTIVITY_* values in .env or dbdb/settings.py.", id='core.W001')
         for problem in settings_problems()
     ]
 
@@ -234,7 +234,7 @@ def collect_activity(repo_info, repo, branch: str | None, *, now: datetime | Non
 
     rules = rules if rules is not None else CommitRules.load()
     now = now or timezone.now()
-    backfill_weeks = backfill_weeks or settings.GIT_ACTIVITY_BACKFILL_WEEKS
+    backfill_weeks = backfill_weeks or settings.REPO_ACTIVITY_BACKFILL_WEEKS
     rev = resolve_default_branch(repo, branch)
     branch_name = branch or rev
 
@@ -290,8 +290,8 @@ def collect_activity(repo_info, repo, branch: str | None, *, now: datetime | Non
 def activity_score(weekly: dict[date, int], authors: int, today: date) -> float:
     """Recency-weighted commits over the window, scaled by authors ** AUTHOR_EXPONENT."""
     this_week = week_start(today)
-    window = settings.GIT_ACTIVITY_WINDOW_WEEKS
-    half_life = settings.GIT_ACTIVITY_HALF_LIFE_WEEKS
+    window = settings.REPO_ACTIVITY_WINDOW_WEEKS
+    half_life = settings.REPO_ACTIVITY_HALF_LIFE_WEEKS
     decayed = 0.0
     for week, commits in weekly.items():
         age = weeks_between(week, this_week)
@@ -299,7 +299,7 @@ def activity_score(weekly: dict[date, int], authors: int, today: date) -> float:
             decayed += commits * 0.5 ** (age / half_life)
     if decayed == 0 or authors <= 0:
         return 0.0
-    return decayed * authors ** settings.GIT_ACTIVITY_AUTHOR_EXPONENT
+    return decayed * authors ** settings.REPO_ACTIVITY_AUTHOR_EXPONENT
 
 
 def percentiles(scores: dict) -> dict:
@@ -321,9 +321,9 @@ def level_for(percentile: int, active: bool) -> int:
     Level = RepositoryInfo.ActivityLevel
     if not active:
         return Level.INACTIVE
-    if percentile >= settings.GIT_ACTIVITY_HIGH_PERCENTILE:
+    if percentile >= settings.REPO_ACTIVITY_HIGH_PERCENTILE:
         return Level.HIGH
-    if percentile >= settings.GIT_ACTIVITY_MEDIUM_PERCENTILE:
+    if percentile >= settings.REPO_ACTIVITY_MEDIUM_PERCENTILE:
         return Level.MEDIUM
     return Level.LOW
 
@@ -332,7 +332,7 @@ def classify_all(now: datetime | None = None) -> Counter:
     """Score, rank and level every enabled repo with activity; clear everything else.
 
     Returns a Counter of ActivityLevel → repos (None for unclassified).
-    Raises ImproperlyConfigured when the GIT_ACTIVITY_* settings are unusable.
+    Raises ImproperlyConfigured when the REPO_ACTIVITY_* settings are unusable.
     """
     from dbdb.core.models import RepositoryActivity, RepositoryInfo
 
@@ -342,8 +342,8 @@ def classify_all(now: datetime | None = None) -> Counter:
 
     today = (now or timezone.now()).astimezone(UTC).date()
     this_week = week_start(today)
-    window_start = this_week - timedelta(weeks=settings.GIT_ACTIVITY_WINDOW_WEEKS - 1)
-    inactive_start = this_week - timedelta(weeks=settings.GIT_ACTIVITY_INACTIVE_WEEKS - 1)
+    window_start = this_week - timedelta(weeks=settings.REPO_ACTIVITY_WINDOW_WEEKS - 1)
+    inactive_start = this_week - timedelta(weeks=settings.REPO_ACTIVITY_INACTIVE_WEEKS - 1)
 
     repos = list(
         RepositoryInfo.objects
@@ -362,9 +362,9 @@ def classify_all(now: datetime | None = None) -> Counter:
 
     ranked = [r for r in repos if r.enabled and r.activity_updated]
     scores = {r.id: activity_score(weekly[r.id], r.authors_last_year or 0, today) for r in ranked}
-    if len(ranked) < settings.GIT_ACTIVITY_MIN_REPOS:
-        LOG.warning("classify_all: only %d repos have activity (GIT_ACTIVITY_MIN_REPOS=%d); no levels assigned",
-                    len(ranked), settings.GIT_ACTIVITY_MIN_REPOS)
+    if len(ranked) < settings.REPO_ACTIVITY_MIN_REPOS:
+        LOG.warning("classify_all: only %d repos have activity (REPO_ACTIVITY_MIN_REPOS=%d); no levels assigned",
+                    len(ranked), settings.REPO_ACTIVITY_MIN_REPOS)
         ranked = []
     pct = percentiles({r.id: scores[r.id] for r in ranked})
     ranked_ids = set(pct)
@@ -410,7 +410,7 @@ def level_title(repo_info, repo_count: int, archived: bool = False) -> str:
         return "Repository is archived"
     ranking = f"{ordinal(repo_info.activity_percentile)} percentile of {repo_count:,} tracked repositories"
     if repo_info.activity_level == repo_info.ActivityLevel.INACTIVE:
-        return f"No commits in the last {settings.GIT_ACTIVITY_INACTIVE_WEEKS} weeks ({ranking})"
+        return f"No commits in the last {settings.REPO_ACTIVITY_INACTIVE_WEEKS} weeks ({ranking})"
     commits = repo_info.commits_last_year or 0
     authors = repo_info.authors_last_year or 0
     return (f"{ranking} ({commits:,} commit{'s' if commits != 1 else ''} by "

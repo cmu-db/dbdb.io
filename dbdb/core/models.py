@@ -1047,6 +1047,14 @@ class RepositoryInfo(models.Model):
         MEDIUM   = 2, "Medium"
         HIGH     = 3, "High"
 
+    class SourceKind(models.TextChoices):
+        # How the source code is retrieved when the repository URL is a project
+        # page rather than a git URL (SourceForge); see repositories/sourceforge.py
+        GIT   = 'git',   "Git"
+        SVN   = 'svn',   "Subversion (converted with git-svn)"
+        CVS   = 'cvs',   "CVS archive (converted with cvs-fast-export)"
+        FILES = 'files', "File releases only (no source repository)"
+
     sourcerepo_url = models.OneToOneField(
         'CitationUrl', models.CASCADE,
         related_name='repository_info',
@@ -1064,6 +1072,12 @@ class RepositoryInfo(models.Model):
     enabled = models.BooleanField(
         default=True,
         help_text="Whether this repository should be scanned for new snapshots")
+    source_kind = models.CharField(
+        max_length=8, choices=SourceKind.choices, blank=True,
+        help_text="SourceForge only: where the source code comes from. Blank = discover it on the next scan")
+    source_url = models.URLField(
+        max_length=500, blank=True,
+        help_text="SourceForge only: the git/SVN URL, CVS archive zip, or file release feed for Source kind")
 
     # Git activity (collect_repo_info --activity); see dbdb/core/utils/repositories/activity.py
     activity_updated = models.DateTimeField(
@@ -1105,6 +1119,20 @@ class RepositoryInfo(models.Model):
 
     def __str__(self):
         return f"RepositoryInfo({self.sourcerepo_url.url})"
+
+    def clean(self):
+        super().clean()
+        if bool(self.source_kind) != bool(self.source_url):
+            raise ValidationError("Set both Source kind and Source URL, or neither (to discover them)")
+        if self.source_kind:
+            from dbdb.core.utils.repositories.sourceforge import SourceForgeCollector, check_source_url
+            match = SourceForgeCollector.URL_PATTERN.search(self.sourcerepo_url.url)
+            if not match:
+                raise ValidationError({'source_kind': "Only SourceForge repositories use a source kind"})
+            try:
+                check_source_url(match.group(1).lower(), self.source_kind, self.source_url)
+            except ValueError as exc:
+                raise ValidationError({'source_url': str(exc)})
 
     @property
     def activity_level_slug(self) -> str:

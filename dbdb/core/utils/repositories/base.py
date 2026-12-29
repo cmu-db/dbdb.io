@@ -162,14 +162,73 @@ class RepoCollector(ABC):
         When all_branches is True (default), fetches all remotes and all refs.
         When False, fetches only the configured refspecs for origin (typically
         just the default branch), which is faster for large repositories.
+
+        Both prune remote-tracking refs for branches deleted upstream; without
+        that a deleted branch "a/b" blocks fetching a new branch "a/b/c".
         """
         if all_branches:
             self.log.debug("fetch_latest: fetching all remotes in %s", self._repo_dir)
-            self._repo.git.fetch('--all')
+            self._repo.git.fetch('--all', '--prune')
         else:
             self.log.debug("fetch_latest: fetching origin (default branch) in %s", self._repo_dir)
-            self._repo.git.fetch('origin')
+            self._repo.git.fetch('--prune', 'origin')
         self.log.debug("fetch_latest: fetch complete")
+        self.sync_local_branch()
+
+    def sync_local_branch(self) -> bool:
+        """Move the checked-out branch and working tree to origin/<branch>.
+
+        A fetch only updates the remote-tracking refs, so without this the
+        local branch (and HEAD, and the files on disk such as the README)
+        stays frozen at the original clone. When HEAD names a branch origin
+        doesn't have (an unborn "master" after a fallback clone, or ".invalid"
+        after a failed checkout), it switches to origin/HEAD's branch instead.
+        The clones are ours alone, so any local divergence is discarded.
+        Returns True if HEAD moved.
+        """
+        import git as gitpkg
+
+        def resolve(rev):
+            try:
+                return self._repo.git.rev_parse('--verify', '--quiet', f'{rev}^{{commit}}')
+            except gitpkg.GitCommandError:
+                return None
+
+        try:
+            branch = self._repo.git.symbolic_ref('--quiet', '--short', 'HEAD')
+        except gitpkg.GitCommandError:
+            if resolve('HEAD'):     # detached HEAD (e.g. a single-commit fetch): leave it
+                return False
+            branch = '.invalid'     # HEAD names an invalid ref (a failed clone checkout)
+        new = resolve(f'origin/{branch}')
+        if new is None:
+            try:
+                remote_head = self._repo.git.symbolic_ref('--quiet', '--short', 'refs/remotes/origin/HEAD')
+            except gitpkg.GitCommandError:
+                return False
+            new = resolve(remote_head)
+            if new is None:
+                return False
+            branch = remote_head.removeprefix('origin/')
+        old = resolve('HEAD')
+        if old == new:
+            return False
+        self.log.debug("sync_local_branch: moving %s from %s to %s", branch, (old or 'unborn')[:12], new[:12])
+        self._repo.git.checkout('--quiet', '--force', '-B', branch, f'origin/{branch}')
+        return True
+
+    def _clone_dir(self, url: str) -> str:
+        """Local clone directory for *url*: <CLONE_ROOT>/org/repo, from the last two URL path components."""
+        from urllib.parse import urlparse
+
+        path_parts = [p for p in urlparse(url).path.strip('/').split('/') if p]
+        if path_parts and path_parts[-1].endswith('.git'):
+            path_parts[-1] = path_parts[-1][:-4]
+        if len(path_parts) >= 2:
+            name = '/'.join(path_parts[-2:])
+        else:
+            name = path_parts[-1] if path_parts else url.rstrip('/').split('/')[-1]
+        return os.path.join(self._CLONE_ROOT, name)
 
     def clone_url(
         self,
@@ -192,20 +251,9 @@ class RepoCollector(ABC):
         Call with all_branches=True to clone every branch (for email harvesting).
         The clone is only removed on instance destruction when delete_on_exit=True.
         """
-        from urllib.parse import urlparse
         import git as gitpkg
 
-        # Derive a stable org/repo name from the last two URL path components.
-        parsed = urlparse(url)
-        path_parts = [p for p in parsed.path.strip('/').split('/') if p]
-        if path_parts and path_parts[-1].endswith('.git'):
-            path_parts[-1] = path_parts[-1][:-4]
-        if len(path_parts) >= 2:
-            name = '/'.join(path_parts[-2:])
-        else:
-            name = path_parts[-1] if path_parts else url.rstrip('/').split('/')[-1]
-
-        repo_dir = os.path.join(self._CLONE_ROOT, name)
+        repo_dir = self._clone_dir(url)
         os.makedirs(os.path.dirname(repo_dir), exist_ok=True)
 
         self._repo_dir = repo_dir
@@ -214,6 +262,16 @@ class RepoCollector(ABC):
             try:
                 self.log.debug("clone_url: reusing existing clone at %s", repo_dir)
                 self._repo = gitpkg.Repo(repo_dir)
+                # A single-commit fetch (commit=...) leaves a repo with no origin, and an
+                # interrupted clone one with no refs; neither can ever be fetched into
+                complete = 'origin' in {r.name for r in self._repo.remotes} and bool(self._repo.refs)
+                if commit and not complete:
+                    self._repo.git.update_environment(GIT_TERMINAL_PROMPT='0')
+                    self._repo.git.fetch(f'--depth={depth or 1}', url, commit)
+                    return
+                if not complete:
+                    self.log.warning("clone_url: %s is not a full clone; removing and re-cloning", repo_dir)
+                    raise gitpkg.InvalidGitRepositoryError(repo_dir)
                 if pull:
                     self.log.debug("clone_url: pulling latest commit into %s", repo_dir)
                     self.fetch_latest(all_branches=all_branches)
@@ -336,11 +394,12 @@ class RepoCollector(ABC):
     def _resolve_branch_ref(self, branch: str):
         """Return the best ref object for *branch*, or None if not found.
 
-        Tries the local branch name first (refs/heads/<branch>), then the
-        remote-tracking name (origin/<branch>).  Returns None when neither
+        Tries the remote-tracking name (origin/<branch>) first, since
+        fetch_latest() updates it but never moves the local branch, then the
+        local branch (refs/heads/<branch>).  Returns None when neither
         exists — callers should fall back to walking all refs.
         """
-        for name in (branch, f'origin/{branch}'):
+        for name in (f'origin/{branch}', branch):
             try:
                 return self._repo.refs[name]
             except IndexError:
@@ -576,7 +635,9 @@ class RepoCollector(ABC):
     def _parse_dt(s: str | None) -> datetime | None:
         if not s:
             return None
-        return datetime.fromisoformat(s.replace('Z', '+00:00')).astimezone(UTC)
+        dt = datetime.fromisoformat(s.replace('Z', '+00:00'))
+        # API timestamps without a zone (SourceForge's) are UTC, not the server's local time
+        return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
 
     @staticmethod
     def _link_last_page(response: requests.Response) -> int | None:

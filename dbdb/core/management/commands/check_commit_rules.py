@@ -28,7 +28,7 @@ class Command(DbdbBaseCommand):
         super().add_arguments(parser)
         parser.add_argument('slug', nargs='?', help='System slug whose source repository to check')
         parser.add_argument('--weeks', type=int, default=None,
-                            help='Weeks of history to read (default: GIT_ACTIVITY_BACKFILL_WEEKS)')
+                            help='Weeks of history to read (default: REPO_ACTIVITY_BACKFILL_WEEKS)')
         parser.add_argument('--verbose', action='store_true',
                             help='List every agent or bot commit with the id of the rule that decided it')
         parser.add_argument('--seed-missing', action='store_true',
@@ -38,7 +38,7 @@ class Command(DbdbBaseCommand):
         if options['seed_missing']:
             self._seed_missing()
         if options['slug']:
-            self._check(options['slug'], options['weeks'] or settings.GIT_ACTIVITY_BACKFILL_WEEKS,
+            self._check(options['slug'], options['weeks'] or settings.REPO_ACTIVITY_BACKFILL_WEEKS,
                         options['verbose'])
         elif not options['seed_missing']:
             raise CommandError("Give a system slug, or --seed-missing")

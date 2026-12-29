@@ -13,6 +13,7 @@ from django.contrib.auth import get_user_model
 from dbdb.core.models import AttributeOption, RepositoryInfo, RepositorySnapshot, SystemVersion, SystemVersionCodingAgent
 from dbdb.core.utils.repositories import activity
 from dbdb.core.utils.repositories.rules import CommitRules
+from dbdb.core.utils.repositories.sourceforge import NoSourceRepository
 from dbdb.core.utils.repository import check_abandoned, check_resurrection, fetch_snapshot_data, get_collector, scan_coding_agents
 from dbdb.core.utils.versions import clone_system_version, finalize_new_version
 
@@ -78,11 +79,11 @@ class Command(DbdbBaseCommand):
         parser.add_argument(
             '--activity-backfill', type=int, default=None, metavar='WEEKS',
             help='Weeks of history to read on a repo\'s first --activity run '
-                 '(default: settings.GIT_ACTIVITY_BACKFILL_WEEKS).')
+                 '(default: settings.REPO_ACTIVITY_BACKFILL_WEEKS).')
         parser.add_argument(
             '--classify-only', action='store_true',
             help='Only re-rank activity levels from the stored weekly activity (no git, no API). '
-                 'Run this after changing the GIT_ACTIVITY_* settings.')
+                 'Run this after changing the REPO_ACTIVITY_* settings.')
         return
 
     def _classify(self):
@@ -195,7 +196,7 @@ class Command(DbdbBaseCommand):
         no_agents = options['no_agents']
         full_scan = options['full_scan']
         all_branches = options['all_branches']
-        inactivity_days = settings.REPOSITORY_INACTIVITY_DAYS
+        inactivity_weeks = settings.REPO_ACTIVITY_INACTIVE_WEEKS
 
         # When --check-resurrection is the only active flag, skip snapshot
         # collection for enabled repos and focus solely on abandoned ones.
@@ -354,11 +355,11 @@ class Command(DbdbBaseCommand):
             if do_check_abandoned:
                 try:
                     was_abandoned = check_abandoned(
-                        ver.system, inactivity_days=inactivity_days
+                        ver.system, inactivity_weeks=inactivity_weeks
                     )
                     if was_abandoned:
                         self.stdout.write(
-                            f"  Marked as abandoned (no activity in {inactivity_days}+ days)"
+                            f"  Marked as abandoned (no activity in {inactivity_weeks}+ weeks)"
                         )
                 except ValueError as exc:
                     LOG.debug("check_abandoned skipped for %s: %s", ver.system.slug, exc)
@@ -389,6 +390,8 @@ class Command(DbdbBaseCommand):
                                 f"  coding_agent {'added' if created else 'updated'}: "
                                 f"{agent.name}  {agent_citation.url if agent_citation else '(no url)'}"
                             )
+                except NoSourceRepository as exc:
+                    self.stdout.write(f"  coding agents: skipped ({exc})")
                 except Exception as exc:
                     self.stderr.write(f"  WARNING — coding agent scan failed: {exc}")
                     LOG.warning("Coding agent scan failed for %s: %s", citation.url, exc)
@@ -401,6 +404,8 @@ class Command(DbdbBaseCommand):
                                            pull=no_agents and not no_collect,
                                            backfill=options['activity_backfill'],
                                            rules=commit_rules)
+                except NoSourceRepository as exc:
+                    self.stdout.write(f"  activity: skipped ({exc})")
                 except Exception as exc:
                     self.stderr.write(f"  WARNING — activity collection failed: {exc}")
                     LOG.warning("Activity collection failed for %s: %s", citation.url, exc)
