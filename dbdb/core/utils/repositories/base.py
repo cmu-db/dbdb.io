@@ -170,6 +170,47 @@ class RepoCollector(ABC):
             self.log.debug("fetch_latest: fetching origin (default branch) in %s", self._repo_dir)
             self._repo.git.fetch('origin')
         self.log.debug("fetch_latest: fetch complete")
+        self.sync_local_branch()
+
+    def sync_local_branch(self) -> bool:
+        """Move the checked-out branch and working tree to origin/<branch>.
+
+        A fetch only updates the remote-tracking refs, so without this the
+        local branch (and HEAD, and the files on disk such as the README)
+        stays frozen at the original clone. When HEAD names a branch origin
+        doesn't have (an unborn "master" after a fallback clone, or ".invalid"
+        after a failed checkout), it switches to origin/HEAD's branch instead.
+        The clones are ours alone, so any local divergence is discarded.
+        Returns True if HEAD moved.
+        """
+        import git as gitpkg
+
+        def resolve(rev):
+            try:
+                return self._repo.git.rev_parse('--verify', '--quiet', f'{rev}^{{commit}}')
+            except gitpkg.GitCommandError:
+                return None
+
+        try:
+            branch = self._repo.git.symbolic_ref('--quiet', '--short', 'HEAD')
+        except gitpkg.GitCommandError:  # detached HEAD (e.g. a single-commit fetch)
+            return False
+        new = resolve(f'origin/{branch}')
+        if new is None:
+            try:
+                remote_head = self._repo.git.symbolic_ref('--quiet', '--short', 'refs/remotes/origin/HEAD')
+            except gitpkg.GitCommandError:
+                return False
+            new = resolve(remote_head)
+            if new is None:
+                return False
+            branch = remote_head.removeprefix('origin/')
+        old = resolve('HEAD')
+        if old == new:
+            return False
+        self.log.debug("sync_local_branch: moving %s from %s to %s", branch, (old or 'unborn')[:12], new[:12])
+        self._repo.git.checkout('--quiet', '--force', '-B', branch, f'origin/{branch}')
+        return True
 
     def _clone_dir(self, url: str) -> str:
         """Local clone directory for *url*: <CLONE_ROOT>/org/repo, from the last two URL path components."""
@@ -216,6 +257,16 @@ class RepoCollector(ABC):
             try:
                 self.log.debug("clone_url: reusing existing clone at %s", repo_dir)
                 self._repo = gitpkg.Repo(repo_dir)
+                # A single-commit fetch (commit=...) leaves a repo with no origin, and an
+                # interrupted clone one with no refs; neither can ever be fetched into
+                complete = 'origin' in {r.name for r in self._repo.remotes} and bool(self._repo.refs)
+                if commit and not complete:
+                    self._repo.git.update_environment(GIT_TERMINAL_PROMPT='0')
+                    self._repo.git.fetch(f'--depth={depth or 1}', url, commit)
+                    return
+                if not complete:
+                    self.log.warning("clone_url: %s is not a full clone; removing and re-cloning", repo_dir)
+                    raise gitpkg.InvalidGitRepositoryError(repo_dir)
                 if pull:
                     self.log.debug("clone_url: pulling latest commit into %s", repo_dir)
                     self.fetch_latest(all_branches=all_branches)
