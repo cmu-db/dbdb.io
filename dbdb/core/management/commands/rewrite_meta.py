@@ -1,15 +1,15 @@
 import logging
 
-from django.core.management import BaseCommand
-
+from dbdb.core.management.base import DbdbBaseCommand
 from dbdb.core.models import SystemVersion
 
 LOG = logging.getLogger(__name__)
 
 
-class Command(BaseCommand):
+class Command(DbdbBaseCommand):
 
     def add_arguments(self, parser):
+        super().add_arguments(parser)
         parser.add_argument('system', metavar='S', type=str, nargs='?',
                     help='System to force rewriting SystemVersionMeta information')
         return

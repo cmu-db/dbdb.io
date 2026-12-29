@@ -1,8 +1,8 @@
 import logging
 
-from django.core.management import BaseCommand
 from django.db import connection
 
+from dbdb.core.management.base import DbdbBaseCommand
 from dbdb.core.models import System, SystemVisit
 
 LOG = logging.getLogger(__name__)
@@ -10,10 +10,11 @@ LOG = logging.getLogger(__name__)
 VISIT_FIELDS = ['id', 'system_id', 'ip_address', 'user_agent', 'created']
 
 
-class Command(BaseCommand):
+class Command(DbdbBaseCommand):
     help = 'Import SystemVisit rows from a copy table and recompute System.view_count'
 
     def add_arguments(self, parser):
+        super().add_arguments(parser)
         parser.add_argument('table', metavar='TABLE',
                             help='Name of the source Postgres table (copy of core_systemvisit)')
         parser.add_argument('--dry-run', action='store_true',

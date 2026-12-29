@@ -6,11 +6,11 @@ import os
 # django imports
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.core.management import BaseCommand
 from django.db import transaction
 from django.utils.text import slugify
 
 # project imports
+from dbdb.core.management.base import DbdbBaseCommand
 from dbdb.core.models import (
     CitationUrl,
     Feature,
@@ -26,7 +26,7 @@ from dbdb.core.models import (
 )
 
 
-class Command(BaseCommand):
+class Command(DbdbBaseCommand):
 
     help = '''Creates a fixture based on the files on initial_data folder
     This should be run only for a newly created system deployment and if there's no better database dump to apply.

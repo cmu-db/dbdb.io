@@ -209,10 +209,10 @@
         {% endif %}
 
         {% if version.logo.mascot_category %}
-        {% with cat=version.logo.mascot_category mascot=version.logo.mascot %}
+        {% with cat=version.logo.mascot_category mascot=version.logo.display_mascot %}
         <div class="fact">
             <dt>Logo Mascot</dt>
-            <dd>{% if mascot and mascot|lower != cat.name|lower %}{{ mascot|title }} <span class="text-body-secondary mx-1">&middot;</span> {% endif %}{% browse_link "mascot" cat.slug "With a "|add:cat.name|add:" Logo Mascot" cat.name|title cat.icon %}</dd>
+            <dd>{% if mascot %}{{ mascot|title }} <span class="text-body-secondary mx-1">&middot;</span> {% endif %}{% browse_link "mascot" cat.slug "With a "|add:cat.name|add:" Logo Mascot" cat.name|title cat.icon %}</dd>
         </div>
         {% endwith %}
         {% endif %}

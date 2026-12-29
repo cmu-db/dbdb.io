@@ -1,12 +1,12 @@
 # stdlib imports
 # django imports
 from django.contrib.auth import get_user_model
-from django.core.management import BaseCommand
 
+from dbdb.core.management.base import DbdbBaseCommand
 from dbdb.core.models import SystemACL, SystemVersion
 
 
-class Command(BaseCommand):
+class Command(DbdbBaseCommand):
 
     def handle(self, *args, **options):
         User = get_user_model()

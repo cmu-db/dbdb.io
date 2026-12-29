@@ -1,9 +1,9 @@
 import logging
 import re
 
-from django.core.management import BaseCommand
 from django.utils.text import slugify
 
+from dbdb.core.management.base import DbdbBaseCommand
 from dbdb.core.models import Acquisition, Organization, SystemVersion
 
 LOG = logging.getLogger(__name__)
@@ -126,10 +126,11 @@ def _process_field(ver, field_value, field_name):
             orgs.append(org)
     return orgs
 
-class Command(BaseCommand):
+class Command(DbdbBaseCommand):
     help = "Populate Organization records from SystemVersion.developer and acquired_by text fields"
 
     def add_arguments(self, parser):
+        super().add_arguments(parser)
         parser.add_argument(
             'system', metavar='S', type=str, nargs='?',
             help='Limit to a specific system name or ID',

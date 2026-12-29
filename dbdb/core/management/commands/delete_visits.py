@@ -1,13 +1,14 @@
-from django.core.management.base import BaseCommand
 from django.db.models import Count
 
+from dbdb.core.management.base import DbdbBaseCommand
 from dbdb.core.models import System, SystemVisit
 
 
-class Command(BaseCommand):
+class Command(DbdbBaseCommand):
     help = 'Delete SystemVisit rows whose ip_address contains KEYWORD and recompute view_count'
 
     def add_arguments(self, parser):
+        super().add_arguments(parser)
         parser.add_argument('keyword', help='Substring to match against ip_address')
         parser.add_argument(
             '--dry-run', action='store_true', default=False,

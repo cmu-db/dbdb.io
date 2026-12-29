@@ -101,6 +101,12 @@ class Logo(models.Model):
         """The non-empty extracted colors, most prominent first."""
         return [c for c in (self.color1, self.color2, self.color3) if c]
 
+    @property
+    def display_mascot(self) -> str:
+        """The mascot to show next to its category ('' if hidden for that category)."""
+        cat = self.mascot_category
+        return logo_utils.display_mascot(self.mascot, cat.slug if cat else '', cat.name if cat else '')
+
     def refresh_metadata(self, save: bool = True) -> None:
         """Recompute hash, file size, dimensions, and colors from the image file."""
         # Read through storage, not the FieldFile, so its file object is left untouched

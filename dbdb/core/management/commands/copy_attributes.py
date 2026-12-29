@@ -9,9 +9,9 @@ Run order:
     3. manage.py migrate          (applies 0061 — removes old fields, renames attr_* fields)
 """
 
-from django.core.management.base import BaseCommand
 from django.db import transaction
 
+from dbdb.core.management.base import DbdbBaseCommand
 from dbdb.core.models import (
     Attribute, AttributeOption,
     License, OperatingSystem, ProgrammingLanguage, ProjectType, SystemVersion, Tag,
@@ -66,10 +66,11 @@ CONFIGS = [
 ]
 
 
-class Command(BaseCommand):
+class Command(DbdbBaseCommand):
     help = 'Migrate Tag/License/OS/ProgrammingLanguage/ProjectType into Attribute/AttributeOption'
 
     def add_arguments(self, parser):
+        super().add_arguments(parser)
         parser.add_argument(
             '--dry-run',
             action='store_true',

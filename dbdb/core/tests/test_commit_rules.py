@@ -13,11 +13,13 @@ from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 
 from dbdb.core.models import (
     Attribute, AttributeOption, CitationUrl, CommitRule, RepositoryInfo, System, SystemVersion,
+    SystemVersionCodingAgent,
 )
 from dbdb.core.utils.repositories.generic import GenericGitCollector
 from dbdb.core.utils.repositories.rules import (
@@ -26,6 +28,7 @@ from dbdb.core.utils.repositories.rules import (
 
 # Migration 0104 starts with a digit, so import it by path
 _m0104 = importlib.import_module('dbdb.core.migrations.0104_repository_activity')
+_m0106 = importlib.import_module('dbdb.core.migrations.0106_commit_rules_human_names')
 
 # Bot rules the migration seeds: the defaults plus its extra bot rules
 SEEDED_BOTS = len(bot_rule_specs()) + sum(1 for slug, spec in _m0104._EXTRA_RULES if slug is None)
@@ -268,6 +271,53 @@ class CommitRuleModelTestCase(TestCase):
         # xAI employees and Elasticsearch's GROK processor are not Grok commits
         self.assertEqual(rules.classify('Mikhail', 'm@x.ai', [('Signed-off-by', 'Mikhail <m@x.ai>')]).kind, OTHER)
 
+    def test_migration_stops_crediting_people_named_like_agents(self):
+        # 0104's seeded rules, then 0106's fixes, as on a real database
+        CommitRule.objects.all().delete()
+        _m0104.add_coding_agents(apps, None)
+        _m0104.seed_commit_rules(apps, None)
+        edited = CommitRule.objects.get(agent__slug='devin', notes=_m0106._NOREPLY_NOTES)
+        edited.pattern += '|ghostface'     # an admin's edit is left alone
+        edited.save()
+        people = [
+            ('Isaac', 'nasnoisaac@gmail.com', []),
+            ('Method Man', 'm@x', [('Co-authored-by', 'Isaac <nasnoisaac@gmail.com>')]),
+            ('Method Man', 'm@x', [('Co-authored-by', 'Isaac Abotsi <abotsi@users.noreply.github.com>')]),
+            ('Method Man', 'm@x', [('Co-authored-by', 'Isaac T Wong <20441794+isaactwong@users.noreply.github.com>')]),
+            ('grok', 'grok@yandex-team.ru', []),
+        ]
+        before = CommitRules.load()
+        self.assertTrue(all(before.classify(*person).kind == AGENT for person in people))
+
+        _m0106.forwards(apps, None)
+        rules = CommitRules.load()
+        for person in people:
+            self.assertEqual(rules.classify(*person).kind, OTHER, person)
+        for name, email, trailers, slug in [
+                ('Method Man', 'm@x', [('Co-authored-by', 'Isaac <no-reply@databricks.com>')], 'isaac'),
+                ('Method Man', 'm@x', [('Generated-by', 'Isaac (Claude Opus 5.5)')], 'isaac'),
+                ('U-God', 'u@x', [('Generated-by', 'Grok Build (Auto agent)')], 'grok'),
+                ('RZA', 'r@x', [('Co-authored-by', 'Copilot <175728472+Copilot@users.noreply.github.com>')], 'copilot'),
+                ('RZA', 'r@x', [('Co-authored-by', 'Devin <1+devin-ai-integration[bot]@users.noreply.github.com>')],
+                 'devin'),
+                ('RZA', 'r@x', [('Co-authored-by', 'Claude Opus 5.5 <noreply@anthropic.com>')], 'claude'),
+                ('copilot-swe-agent[bot]', '198982749+Copilot@users.noreply.github.com', [], 'copilot'),
+                ('Cursor Agent', 'cursoragent@cursor.com', [], 'cursor'),
+                ('RZA', 'r@x', [('Co-authored-by', 'Gemini 4 Neon <200291788+gemini-code-assist@users.noreply.github.com>')],
+                 'gemini'),
+                ('RZA', 'r@x', [('Co-authored-by', 'Gemini Agent <gemini@google.com>')], 'gemini')]:
+            self.assertIn(slug, {a.slug for a in rules.agents(name, email, trailers)}, trailers)
+        edited.refresh_from_db()
+        self.assertTrue(edited.pattern.endswith('|ghostface'))
+        self.assertIn('disabled:', CommitRule.objects.get(agent__slug='grok', target='author_name').notes)
+        # Fresh defaults match what the migration writes
+        for slug in ('isaac', 'copilot'):
+            spec = next(s for s in agent_rule_specs(slug, slug) if s['notes'] == _m0106._NOREPLY_NOTES)
+            self.assertEqual(spec['pattern'], _m0106._new_noreply(slug))
+
+        _m0106.backwards(apps, None)
+        self.assertEqual(CommitRules.load().fingerprint, before.fingerprint)
+
     def test_fingerprint_follows_enabled_rule_changes(self):
         before = CommitRules.load().fingerprint
         rule = CommitRule.objects.filter(kind='bot').first()
@@ -485,3 +535,81 @@ class CheckCommitRulesCommandTestCase(_RepoMixin, TestCase):
         noreply_rule = CommitRule.objects.get(agent=self.options['claude'], pattern__contains='noreply')
         self.assertIn(f'agent  rule #{noreply_rule.pk}  RZA <rza@wu.example>', text)
         self.assertRegex(text, rf'#{noreply_rule.pk}\s+agent\s+claude\s+trailer\s+1\s+1')
+
+    def test_recheck_agents_recites_or_removes_stale_agents(self):
+        _seed_agent_rules(self.options)
+        admin = get_user_model().objects.get(username='admin')
+        system = System.objects.create(name='Shaolin DB', slug='shaolin-db')
+        citation = CitationUrl.objects.create(url='https://github.com/wu-tang/shaolin')
+        version = SystemVersion.objects.create(system=system, is_current=True, approved=True, creator=admin,
+                                               sourcerepo_url=citation)
+        now = datetime.now(tz=UTC)
+        repo = self._repo([
+            (now - timedelta(days=3), 'Claude', 'claude.person@wu.example', 'By a person'),
+            (now - timedelta(days=2), 'RZA', 'rza@wu.example', 'A\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>'),
+            (now - timedelta(days=1), 'GZA', 'gza@wu.example', 'By hand\n\nMade-with: Cursor'),
+        ])
+        person, agent_commit, cursor_commit = (c.hexsha for c in reversed(list(repo.iter_commits('HEAD'))))
+
+        def cite(slug, sha):
+            url, _ = CitationUrl.objects.get_or_create(url=f'https://github.com/wu-tang/shaolin/commit/{sha}')
+            return SystemVersionCodingAgent.objects.create(system_version=version, agent=self.options[slug],
+                                                           citation=url)
+        claude = cite('claude', person)     # wrong commit, but another one credits Claude
+        cite('gemini', person)              # nothing credits Gemini
+        cite('cursor', cursor_commit)       # still right
+        # The person's commit used to match Claude; the rule is now disabled
+        CommitRule.objects.filter(agent=self.options['claude'], target='author_name').update(enabled=False)
+
+        collector = GenericGitCollector()
+        collector._repo = repo
+        collector.clone_url = mock.Mock()
+        collector.get_commit_url = lambda branch, sha: f'https://github.com/wu-tang/shaolin/commit/{sha}'
+        target = 'dbdb.core.management.commands.check_commit_rules.get_collector'
+        with mock.patch(target, return_value=collector):
+            out = io.StringIO()
+            call_command('check_commit_rules', '--recheck-agents', stdout=out)
+            self.assertIn('3 agent(s) checked: 2 no longer match their commit, 1 re-cited, 1 removed', out.getvalue())
+            self.assertIn('(dry run', out.getvalue())
+            self.assertEqual(SystemVersionCodingAgent.objects.filter(system_version=version).count(), 3)
+
+            call_command('check_commit_rules', '--recheck-agents', '--apply', stdout=io.StringIO())
+        self.assertEqual(sorted(SystemVersionCodingAgent.objects.filter(system_version=version)
+                                .values_list('agent__slug', flat=True)), ['claude', 'cursor'])
+        claude.refresh_from_db()
+        self.assertTrue(claude.citation.url.endswith(agent_commit))
+
+        with self.assertRaises(CommandError):
+            call_command('check_commit_rules', '--apply')
+        with self.assertRaises(CommandError):
+            call_command('check_commit_rules', '--untag')
+
+    def test_untag_only_removes_the_bots_tag(self):
+        from dbdb.core.utils.versions import clone_system_version
+        admin = get_user_model().objects.get(username='admin')
+        bot = get_user_model().objects.create(username='dbdb-bot')
+        tags, _ = Attribute.objects.get_or_create(slug='tag', defaults={'name': 'Tags'})
+        ai = AttributeOption.objects.create(attribute=tags, slug='ai-assisted', name='AI Assisted')
+        current = {}
+        for name, tagger in (('Shaolin DB', bot), ('Wu Tang DB', admin)):
+            system = System.objects.create(name=name, slug=name.lower().replace(' ', '-'))
+            first = SystemVersion.objects.create(system=system, is_current=True, approved=True, creator=admin)
+            tagged = clone_system_version(first, creator=tagger, comment='Tagged')
+            tagged.tags.add(ai)
+            current[system.slug] = clone_system_version(tagged, creator=admin, comment='Later edit')
+
+        out = io.StringIO()
+        call_command('check_commit_rules', '--recheck-agents', '--untag', stdout=out)   # no --apply: dry run
+        self.assertIn('Shaolin DB has no coding agents but is still tagged ai-assisted (added by dbdb-bot)',
+                      out.getvalue())
+        self.assertIn('Wu Tang DB has no coding agents but is tagged ai-assisted by admin; left alone', out.getvalue())
+        self.assertEqual(SystemVersion.objects.filter(system__slug='shaolin-db').count(), 3)
+
+        call_command('check_commit_rules', '--recheck-agents', '--apply', '--untag', stdout=io.StringIO())
+        shaolin = SystemVersion.objects.get(system__slug='shaolin-db', is_current=True)
+        self.assertEqual(shaolin.ver, current['shaolin-db'].ver + 1)
+        self.assertEqual(shaolin.creator, bot)
+        self.assertFalse(shaolin.tags.filter(pk=ai.pk).exists())
+        wutang = SystemVersion.objects.get(system__slug='wu-tang-db', is_current=True)
+        self.assertEqual(wutang.pk, current['wu-tang-db'].pk)
+        self.assertTrue(wutang.tags.filter(pk=ai.pk).exists())

@@ -1,13 +1,13 @@
-from django.core.management import BaseCommand
-
+from dbdb.core.management.base import DbdbBaseCommand
 from dbdb.core.models import CitationUrl
 from dbdb.core.utils.citations import merge_citations
 
 
-class Command(BaseCommand):
+class Command(DbdbBaseCommand):
     help = "Merge one or more CitationUrls into the first ID given"
 
     def add_arguments(self, parser):
+        super().add_arguments(parser)
         parser.add_argument(
             'ids', metavar='ID', type=int, nargs='+',
             help='CitationUrl IDs to merge; the first is the merge target, the rest are merged into it')

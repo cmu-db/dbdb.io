@@ -37,7 +37,7 @@ from dbdb.core.models import (
     SystemVersion,
 )
 from dbdb.core.utils.filters import FilterChoice, FilterGroup
-from dbdb.core.utils.logos import MASCOT_ATTRIBUTE_SLUG
+from dbdb.core.utils.logos import MASCOT_ATTRIBUTE_SLUG, display_mascot
 from dbdb.core.utils.repositories import activity as activity_utils
 
 
@@ -266,7 +266,8 @@ def _mascot_cell(row):
         return None
     return {
         # Hide the mascot when it only repeats the category (e.g. 'bird' in Bird)
-        'name': '' if mascot.casefold() == category.casefold() else mascot,
+        # or the category never shows its mascot (wordmark, letter)
+        'name': display_mascot(mascot, row.get('col_mascot_cat_slug') or '', category),
         'category': category,
         'slug': row.get('col_mascot_cat_slug') or '',
         'icon': row.get('col_mascot_cat_icon') or '',

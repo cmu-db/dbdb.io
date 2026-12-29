@@ -1,12 +1,14 @@
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import CommandError
 
+from dbdb.core.management.base import DbdbBaseCommand
 from dbdb.core.models import CitationUrl
 
 
-class Command(BaseCommand):
+class Command(DbdbBaseCommand):
     help = 'Bulk-update CitationUrl.status matched by ID or URL substring'
 
     def add_arguments(self, parser):
+        super().add_arguments(parser)
         parser.add_argument(
             'keyword',
             help='A numeric CitationUrl ID for an exact match, or a string for url__icontains lookup',

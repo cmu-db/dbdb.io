@@ -1,14 +1,14 @@
 
 import logging
 
-from django.core.management import BaseCommand
 from django.db import connection, transaction
 
+from dbdb.core.management.base import DbdbBaseCommand
 from dbdb.core.models import *
 
 LOG = logging.getLogger(__name__)
 
-class Command(BaseCommand):
+class Command(DbdbBaseCommand):
 
     def handle(self, *args, **options):
 
