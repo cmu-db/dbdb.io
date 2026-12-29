@@ -9,6 +9,8 @@ from django.conf import settings
 from dbdb.core.models import Attribute, CitationUrl, Feature, System, SystemVersion
 from dbdb.core.utils.citations import normalize_url, process_citation_url
 
+from .schema import feature_key
+
 LOG = logging.getLogger(__name__)
 
 # Fields we never ask the LLM to fill — either too risky to auto-populate
@@ -16,6 +18,47 @@ LOG = logging.getLogger(__name__)
 _PROMPT_EXCLUDED_FIELDS = frozenset({
     'system_url', 'wikipedia_url', 'sourcerepo_url', 'hosted_services',
 })
+
+
+# Text fields whose existing content is revised (not rewritten) when requested again
+_REVISABLE_FIELDS = ('description', 'history')
+
+# Rules for the description and history text, which must stay accurate as time passes
+_TEXT_FIELD_RULES = (
+    "## Rules for description and history\n"
+    "- Keep only durable facts: when and where the system was created and by whom, "
+    "its first public release, license changes, moves to a foundation (e.g. joining "
+    "the Apache Software Foundation) or to another company, acquisitions, forks, and "
+    "major architectural changes.\n"
+    "- Do not list individual releases or their dates. Mention a release only if it was "
+    "a major milestone (e.g. the release that first added clustering), and never say "
+    "which release is the latest or most recent.\n"
+    "- Do not say that the system is under active development, actively maintained, "
+    "or popular, or anything else that is only true at the time of writing.\n"
+)
+
+# How to revise existing text instead of writing it from scratch
+_REVISION_RULES = (
+    "## How to revise existing text\n"
+    "Improve the existing text given above instead of writing new text from scratch:\n"
+    "- Keep every accurate fact, including dates, names, and organizations, and keep "
+    "its order and wording where they are already clear.\n"
+    "- Correct statements that are wrong, and remove those that break the rules above "
+    "(e.g. \"The latest version is 2.3.0, released in December 2018\").\n"
+    "- Fix grammar and awkward phrasing.\n"
+    "- Add significant milestones that are missing, with citations.\n"
+    "- Return the complete revised text, not only the changes.\n"
+)
+
+
+# How to fill each feature of the save_enrichment tool
+_FEATURE_RULES = (
+    "## How to fill each feature\n"
+    "For each feature, set 'options' to the option slugs that apply to this system, "
+    "'description' to one to three sentences explaining how this system implements them, "
+    "and 'citations' to the URLs of pages that document them (preferably specific pages "
+    "of the official documentation). Skip a feature you are not confident about.\n"
+)
 
 
 class BaseEnricher(ABC):
@@ -56,26 +99,48 @@ class BaseEnricher(ABC):
         features: list[Feature],
         attributes: list[Attribute],
         crawled_pages: dict[str, str],
+        revise_fields: list[str] = (),
     ) -> str:
-        LOG.debug(f"fields={fields}, features={features}, attributes={attributes}")
+        """
+        The user prompt for save_enrichment. *fields* are the fields to fill; those
+        also in *revise_fields* (description or history with existing text) are
+        given with their current text and citations, to be improved rather than
+        rewritten from scratch.
+        """
+        LOG.debug(f"fields={fields}, features={features}, attributes={attributes}, revise_fields={revise_fields}")
 
         # Strip fields we never populate via LLM.
         active_fields = [f for f in fields if f not in _PROMPT_EXCLUDED_FIELDS]
+        revise = [f for f in active_fields if f in revise_fields and f in _REVISABLE_FIELDS]
+        fill = [f for f in active_fields if f not in revise]
 
         parts = [f"# System: {system.name}\n"]
 
-        if current_version.description:
+        if current_version.description and 'description' not in revise:
             parts.append(f"## Existing Description\n{current_version.description[:500]}\n")
         if current_version.start_year:
             parts.append(f"Existing Start Year: {current_version.start_year}\n")
+
+        for field in revise:
+            title = field.replace('_', ' ').title()
+            parts.append(f"## Existing {title} (to revise)\n{getattr(current_version, field)}\n")
+            cited = [c.url for c in getattr(current_version, f'{field}_citations').all()]
+            if cited:
+                parts.append(f"### Existing {title} Citations\n" + ''.join(f"- {u}\n" for u in cited))
 
         if crawled_pages:
             parts.append("## Crawled Pages\n")
             for url, text in crawled_pages.items():
                 parts.append(f"### {url}\n{text[:settings.DBDB_ENRICHMENT_CRAWLED_CHARS]}\n")
 
-        if active_fields:
-            parts.append(f"## Missing Fields to Fill\n{', '.join(active_fields)}\n")
+        if fill:
+            parts.append(f"## Missing Fields to Fill\n{', '.join(fill)}\n")
+        if revise:
+            parts.append(f"## Fields to Revise\n{', '.join(revise)}\n")
+        if any(f in _REVISABLE_FIELDS for f in active_fields):
+            parts.append(_TEXT_FIELD_RULES)
+        if revise:
+            parts.append(_REVISION_RULES)
 
         if features:
             parts.append("## Feature Taxonomy (slug → label → options)\n")
@@ -89,9 +154,12 @@ class BaseEnricher(ABC):
                 opts = [f"{o.slug}={o.name!r}" for o in attr.options.all()]
                 parts.append(f"- {attr.sv_field} ({attr.name}): {', '.join(opts)}\n")
 
+        if features:
+            parts.append(_FEATURE_RULES)
+
         parts.append(
             "\nUse the save_enrichment tool to return your answer. "
-            "Only fill the missing fields listed above. "
+            "Only fill the fields and features listed above. "
             "Provide citations for every claim you make. "
             "Use only neutral, factual language — no marketing copy or subjective assessments."
         )
@@ -113,9 +181,10 @@ class BaseEnricher(ABC):
             parts.append("## Crawled Pages\n")
             for url, text in crawled_pages.items():
                 parts.append(f"### {url}\n{text[:settings.DBDB_ENRICHMENT_CRAWLED_CHARS]}\n")
+        parts.append(_FEATURE_RULES)
         parts.append(
-            "\nUse the save_enrichment tool. Only fill the 'features' key for this feature, "
-            "provide citations, and use only neutral, factual language."
+            f"\nUse the save_enrichment tool. Only fill the {feature_key(feature)!r} key, "
+            "and use only neutral, factual language."
         )
         return "".join(parts)
 

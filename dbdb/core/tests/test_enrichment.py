@@ -740,3 +740,106 @@ class EnrichSystemStartYearFromGitTestCase(TestCase):
         result, _ = self._run(_NoLLMEnricher({}), 1993, dry_run=True)
         self.assertTrue(result)
         self.assertIsNone(self.system.pending_version())
+
+
+class _RecordingEnricher(MockEnricher):
+    """MockEnricher that keeps the prompts it was sent."""
+
+    def __init__(self, response: dict):
+        super().__init__(response)
+        self.prompts = []
+
+    def call_llm(self, user_prompt, tool_schema, model_override=None, dry_run=False):
+        self.prompts.append(user_prompt)
+        return super().call_llm(user_prompt, tool_schema, model_override, dry_run)
+
+
+@override_settings(DBDB_BOT_ACCOUNT='admin')
+class EnrichSystemReviseTextTestCase(TestCase):
+    """A requested description/history that already has text is revised, not rewritten."""
+
+    fixtures = _FIXTURES
+
+    def setUp(self):
+        self.system = System.objects.get(slug='sqlite')
+        self.current = SystemVersion.objects.get(system=self.system, is_current=True)
+        self.current.history = 'Created by RZA in 1993. The latest version is 3.1, released in 2018.'
+        self.current.save(update_fields=['history'])
+        self.cite = CitationUrl.objects.create(url='https://wutang.example/history', status=CitationUrl.Status.VALID)
+        self.current.history_citations.add(self.cite)
+        self.cmd = EnrichSystemCommand(stdout=StringIO(), stderr=StringIO())
+
+    def _run(self, enricher, **overrides):
+        opts = _options(**{'mode': 'enrich', **overrides})
+        with patch.object(BaseEnricher, 'create', return_value=enricher), \
+             patch('dbdb.core.management.commands.enrich_system.GitHubCollector'):
+            return self.cmd._enrich_one(self.system, self.current, opts)
+
+    def test_existing_history_given_for_revision(self):
+        enricher = _RecordingEnricher({'history': 'Created by RZA in 1993.', 'citations': []})
+        self._run(enricher, fields='history')
+        prompt = enricher.prompts[0]
+        self.assertIn('## Existing History (to revise)\nCreated by RZA in 1993. The latest version', prompt)
+        self.assertIn('- https://wutang.example/history', prompt)
+        self.assertIn('## How to revise existing text', prompt)
+        self.assertIn('never say which release is the latest', prompt)
+        self.assertNotIn('## Missing Fields to Fill', prompt)
+        self.assertIn('Revising existing text: history', self.cmd.stdout.getvalue())
+        pending = self.system.pending_version()
+        self.assertEqual(pending.history, 'Created by RZA in 1993.')
+        # The existing citations are kept
+        self.assertIn(self.cite, pending.history_citations.all())
+
+    def test_empty_history_is_filled_not_revised(self):
+        SystemVersion.objects.filter(pk=self.current.pk).update(history='')
+        self.current.refresh_from_db()
+        enricher = _RecordingEnricher({'history': 'Created by GZA.', 'citations': []})
+        self._run(enricher, fields='history')
+        prompt = enricher.prompts[0]
+        self.assertIn('## Missing Fields to Fill\nhistory', prompt)
+        self.assertIn('## Rules for description and history', prompt)
+        self.assertNotIn('(to revise)', prompt)
+        self.assertNotIn('## How to revise existing text', prompt)
+
+
+@override_settings(DBDB_BOT_ACCOUNT='admin')
+class EnrichSystemFeatureDetailsTestCase(TestCase):
+    """Missing features are saved with the LLM's description and citation URLs."""
+
+    fixtures = _FIXTURES
+
+    def setUp(self):
+        from django.utils import timezone
+        from dbdb.core.management.commands.enrich_system import _get_missing_features
+        self.system = System.objects.get(slug='sqlite')
+        self.current = SystemVersion.objects.get(system=self.system, is_current=True)
+        self.feature = next(f for f in _get_missing_features(self.current) if f.options.exists())
+        self.option = self.feature.options.first()
+        # Already checked, so validation does not fetch it
+        self.cite = CitationUrl.objects.create(url='https://wutang.example/docs/feature',
+                                               status=CitationUrl.Status.VALID, last_checked=timezone.now())
+        self.cmd = EnrichSystemCommand(stdout=StringIO(), stderr=StringIO())
+
+    def _run(self, value):
+        from dbdb.core.utils.enrichment.schema import feature_key
+        enricher = _RecordingEnricher({feature_key(self.feature): value, 'citations': []})
+        opts = _options(mode='enrich', fields=self.feature.slug)
+        with patch.object(BaseEnricher, 'create', return_value=enricher), \
+             patch('dbdb.core.management.commands.enrich_system.GitHubCollector'):
+            self.cmd._enrich_one(self.system, self.current, opts)
+        return enricher, self.system.pending_version().features.get(feature=self.feature)
+
+    def test_description_and_citations_saved(self):
+        options = [self.option.slug] if self.feature.multivalued else self.option.slug
+        enricher, sf = self._run({'options': options, 'description': 'Ghostface uses it.',
+                                  'citations': [self.cite.url]})
+        self.assertIn('## How to fill each feature', enricher.prompts[0])
+        self.assertEqual(list(sf.options.all()), [self.option])
+        self.assertEqual(sf.description, 'Ghostface uses it.')
+        self.assertEqual(list(sf.citations.all()), [self.cite])
+
+    def test_bare_option_slugs_still_accepted(self):
+        _, sf = self._run([self.option.slug])
+        self.assertEqual(list(sf.options.all()), [self.option])
+        self.assertEqual(sf.description, '')
+        self.assertFalse(sf.citations.exists())
