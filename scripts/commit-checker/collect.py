@@ -35,12 +35,15 @@ from django.conf import settings  # noqa: E402
 from dbdb.core.models import RepositoryInfo  # noqa: E402
 from dbdb.core.utils.repositories import activity  # noqa: E402
 from dbdb.core.utils.repositories.rules import CommitRules, message_trailers  # noqa: E402
+from dbdb.core.utils.repositories.sourceforge import SourceForgeCollector  # noqa: E402
 
 LEVELS = {name.lower(): value for value, name in RepositoryInfo.ActivityLevel.choices}
 
 
 def clone_dir(url: str) -> str:
-    """Same <root>/<org>/<repo> layout as RepoCollector.clone_url()."""
+    """Same layout as RepoCollector.clone_url(): <root>/<org>/<repo>, or <root>/sourceforge.net/<project>."""
+    if SourceForgeCollector.match_url(url):
+        return os.path.join(settings.DBDB_SOURCEREPO_DIRECTORY, 'sourceforge.net', SourceForgeCollector.shortname(url))
     parts = [p for p in urlparse(url).path.strip('/').split('/') if p]
     if parts and parts[-1].endswith('.git'):
         parts[-1] = parts[-1][:-4]
