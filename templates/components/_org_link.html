@@ -1,3 +1,3 @@
-<a class="system-link"
+<a class="system-link text-nowrap"
    href="{% url 'organization' org.slug %}"
-   title="View Organization '{{ org.name }}'"><i class="{% if org.org_type_obj.icon %}{{ org.org_type_obj.icon }}{% else %}fa-solid fa-address-book{% endif %}"></i>{{ org.name }}</a>
+   title="View Organization '{{ org.name }}'"><i class="{% if org.org_type_obj.icon %}{{ org.org_type_obj.icon }}{% else %}fa-solid fa-address-book{% endif %}"></i><span class="text-wrap">{{ org.name }}</span></a>
