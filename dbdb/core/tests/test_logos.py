@@ -746,3 +746,50 @@ class SearchTextLogoTestCase(_MediaRootMixin, TestCase):
         SystemVersion.objects.filter(pk=self.version.pk).update(logo=None)
         text = generate_searchtext(SystemVersion.objects.get(pk=self.version.pk))
         self.assertIn('SQLite', text)
+
+
+class LogoAdminUploadTestCase(_MediaRootMixin, TestCase):
+    """Adding or replacing a Logo's image in the admin stores the file and its metadata."""
+
+    fixtures = ['adminuser.json']
+
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(get_user_model().objects.get(username='admin'))
+
+    def _upload(self, url, data, name, **extra):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        return self.client.post(url, {'image': SimpleUploadedFile(name, data, content_type='image/png'),
+                                      'description': '', 'mascot': '', **extra})
+
+    def test_add_stores_file_and_metadata(self):
+        data = _png_bytes([(RED, 30), (GREEN, 30)])
+        # As from the "+" next to a Logo field (the request in the original error)
+        response = self._upload(reverse('admin:core_logo_add') + '?_to_field=id&_popup=1', data, 'haveli.png',
+                                _popup='1', _to_field='id')
+        self.assertEqual(response.status_code, 200)  # the popup's closing page
+        logo = Logo.objects.get()
+        self.assertEqual(logo.image.name, 'logos/haveli.png')
+        self.assertTrue(os.path.exists(logo.image.path))
+        self.assertEqual(logo.hash, logos.file_hash(ContentFile(data)))
+        self.assertEqual((logo.width, logo.height, logo.filesize), (60, 60, len(data)))
+        self.assertIsNotNone(logo.color1)
+
+    def test_change_replaces_file_and_metadata(self):
+        logo, _ = self._logo(_png_bytes([(RED, 30)]), 'rza.png')
+        data = _png_bytes([(BLUE, 30)], size=(40, 20))
+        response = self._upload(reverse('admin:core_logo_change', args=[logo.pk]), data, 'gza.png')
+        self.assertEqual(response.status_code, 302)
+        logo.refresh_from_db()
+        self.assertEqual(logo.image.name, 'logos/gza.png')
+        self.assertEqual(logo.hash, logos.file_hash(ContentFile(data)))
+        self.assertEqual((logo.width, logo.height), (40, 20))
+
+    def test_duplicate_contents_rejected(self):
+        data = _png_bytes([(RED, 30)])
+        existing, _ = self._logo(data, 'rza.png')
+        response = self._upload(reverse('admin:core_logo_add'), data, 'copy.png')
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'An identical logo already exists')
+        self.assertContains(response, reverse('admin:core_logo_change', args=[existing.pk]))
+        self.assertEqual(Logo.objects.count(), 1)
