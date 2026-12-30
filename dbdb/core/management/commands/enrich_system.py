@@ -27,6 +27,11 @@ not to write it from scratch. For example:
 
     python manage.py enrich_system couchdb --fields history --enricher chatgpt
 
+--fields='*' refreshes every field at once: description and history are revised,
+the other text, year, and attribute fields are asked for again, and every
+missing Feature is filled. URL fields are only filled when empty, so a known
+URL is never replaced by one the LLM guessed.
+
 With --start-year-from-git, a missing start_year is taken from the year of the
 first commit in the system's sourcerepo_url (any git host), reusing the clone in
 DBDB_SOURCEREPO_DIRECTORY, and the repo URL is added as its citation. The LLM
@@ -46,7 +51,7 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import CommandError
 from django.db.models import Q
 from django.utils import timezone
-from dbdb.core.management.base import EnricherBaseCommand
+from dbdb.core.management.base import ALL_FIELDS_WILDCARD, EnricherBaseCommand
 from django.db import transaction
 
 from dbdb.core.models import (
@@ -72,6 +77,7 @@ SIMPLE_TEXT_FIELDS = ('description', 'history')
 INT_FIELDS = ('start_year', 'end_year')
 URL_FK_FIELDS = ('system_url', 'docs_url', 'blog_url', 'sourcerepo_url', 'wikipedia_url', 'twitter_url')
 M2M_ATTR_FIELDS = ('project_types', 'licenses', 'oses', 'written_in', 'tags')
+ALL_FIELDS = SIMPLE_TEXT_FIELDS + INT_FIELDS + URL_FK_FIELDS + M2M_ATTR_FIELDS
 # Maps M2M field name → Attribute slug
 M2M_ATTR_SLUGS = {
     'project_types': 'project-type',
@@ -109,13 +115,22 @@ def _get_missing_fields(version: SystemVersion, requested: list[str] | None,
     if requested:
         fields = list(requested)
     else:
-        all_fields = list(SIMPLE_TEXT_FIELDS) + list(INT_FIELDS) + list(URL_FK_FIELDS) + list(M2M_ATTR_FIELDS)
-        fields = [f for f in all_fields if _is_field_empty(version, f)]
+        fields = [f for f in ALL_FIELDS if _is_field_empty(version, f)]
     for f in (force or ()):
         if f not in fields:
             fields.append(f)
     return fields
 
+
+
+def _refresh_all_fields(version: SystemVersion) -> list[str]:
+    """
+    The fields requested by --fields=*: every text, year, and attribute field, so
+    that existing values are refreshed (description and history are revised), but
+    only the URL fields that are empty, so that a known URL is never replaced by
+    one the LLM guessed.
+    """
+    return [f for f in ALL_FIELDS if f not in URL_FK_FIELDS or _is_field_empty(version, f)]
 
 
 def _crawl_existing_urls(
@@ -207,15 +222,17 @@ class Command(EnricherBaseCommand):
     help = 'Fill missing SystemVersion fields using an LLM and save a pending version'
     keywords_help = ('One or more systems to match: a numeric keyword matches System.id exactly, '
                      'anything else matches slugs containing it')
+    fields_help = ('Comma-separated list of field names or Feature slugs to target, even if already '
+                   f'populated. Use {ALL_FIELDS_WILDCARD!r} to refresh every field (only empty URL fields) '
+                   'and fill every missing Feature.')
 
     def add_arguments(self, parser: ArgumentParser):
         super().add_arguments(parser)
         parser.add_argument('--per-feature', action='store_true',
                             help='One LLM call per missing Feature (slower, more targeted)')
-        all_fields = list(SIMPLE_TEXT_FIELDS) + list(INT_FIELDS) + list(URL_FK_FIELDS) + list(M2M_ATTR_FIELDS)
         parser.add_argument('--missing', metavar='FIELD_OR_FEATURE', default=None,
                             help=f'Process every system whose current version is missing FIELD_OR_FEATURE. '
-                                 f'Pass a regular field name ({", ".join(all_fields)}) or a Feature slug '
+                                 f'Pass a regular field name ({", ".join(ALL_FIELDS)}) or a Feature slug '
                                  f'(e.g. data-model) to target systems missing that feature.')
         parser.add_argument('--add-tag', metavar='TAG', default=None,
                             help='Create a new approved SystemVersion adding TAG to the target '
@@ -244,12 +261,11 @@ class Command(EnricherBaseCommand):
             self.stdout.write(f"Tag: {tag_option.name} (slug={tag_option.slug})")
 
         if missing_field:
-            all_fields = list(SIMPLE_TEXT_FIELDS) + list(INT_FIELDS) + list(URL_FK_FIELDS) + list(M2M_ATTR_FIELDS)
-            if missing_field not in all_fields:
+            if missing_field not in ALL_FIELDS:
                 if not Feature.objects.filter(slug=missing_field).exists():
                     raise CommandError(
                         f"'{missing_field}' is not a recognised field or Feature slug. "
-                        f"Valid fields: {', '.join(all_fields)}"
+                        f"Valid fields: {', '.join(ALL_FIELDS)}"
                     )
             for system in _query_systems_missing_field(missing_field):
                 seen[system.pk] = system
@@ -482,6 +498,7 @@ class Command(EnricherBaseCommand):
             [f.strip() for f in options['fields'].split(',')]
             if options['fields'] else None
         )
+        refresh_all = requested_fields is not None and ALL_FIELDS_WILDCARD in requested_fields
 
         self.stdout.write(f"System: {system.name} (current ver #{current.ver})")
         enricher = BaseEnricher.create(options['enricher'])
@@ -490,7 +507,10 @@ class Command(EnricherBaseCommand):
         skip_fields = set(options['skip_field'])
         force_fields = set(options.get('force_field') or [])
         missing_features = [f for f in _get_missing_features(current) if f.slug not in skip_fields]
-        if requested_fields is not None:
+        if refresh_all:
+            # --fields=* requests every field, even populated ones, and every missing feature
+            candidate_fields = _get_missing_fields(current, _refresh_all_fields(current), force=force_fields)
+        elif requested_fields is not None:
             # --fields restricts features too: only those whose slug is listed
             feature_slugs = {f.slug for f in Feature.objects.all()}
             missing_features = [f for f in missing_features if f.slug in requested_fields]

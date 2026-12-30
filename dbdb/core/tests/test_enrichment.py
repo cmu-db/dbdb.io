@@ -843,3 +843,85 @@ class EnrichSystemFeatureDetailsTestCase(TestCase):
         self.assertEqual(list(sf.options.all()), [self.option])
         self.assertEqual(sf.description, '')
         self.assertFalse(sf.citations.exists())
+
+
+@override_settings(DBDB_BOT_ACCOUNT='admin')
+class EnrichSystemRefreshAllFieldsTestCase(TestCase):
+    """--fields=* requests every field (only empty URL fields) and every missing feature."""
+
+    fixtures = _FIXTURES
+
+    def setUp(self):
+        self.system = System.objects.get(slug='sqlite')
+        self.current = SystemVersion.objects.get(system=self.system, is_current=True)
+        self.current.history = 'Created by Method Man.'
+        self.current.start_year = 2000
+        self.current.system_url = CitationUrl.objects.create(url='https://wutang.example',
+                                                             status=CitationUrl.Status.VALID)
+        self.current.docs_url = None
+        self.current.save(update_fields=['history', 'start_year', 'system_url', 'docs_url'])
+        self.cmd = EnrichSystemCommand(stdout=StringIO(), stderr=StringIO())
+
+    def test_refresh_all_fields(self):
+        from dbdb.core.management.commands.enrich_system import ALL_FIELDS, _refresh_all_fields
+        fields = _refresh_all_fields(self.current)
+        self.assertIn('history', fields)
+        self.assertIn('start_year', fields)
+        self.assertIn('licenses', fields)
+        self.assertIn('docs_url', fields)
+        self.assertNotIn('system_url', fields)
+        self.assertEqual(fields, [f for f in ALL_FIELDS if f != 'system_url' and f in fields])
+
+    def test_wildcard_requests_populated_fields_and_missing_features(self):
+        from dbdb.core.management.commands.enrich_system import _get_missing_features
+        enricher = _RecordingEnricher({'history': 'Created by Method Man in 1993.', 'start_year': 1993,
+                                       'citations': []})
+        opts = _options(mode='enrich', fields='*', skip_field=['wikipedia_url'])
+        with patch.object(BaseEnricher, 'create', return_value=enricher), \
+             patch('dbdb.core.management.commands.enrich_system.GitHubCollector'):
+            self.cmd._enrich_one(self.system, self.current, opts)
+        prompt = enricher.prompts[0]
+        self.assertIn('## Fields to Revise\ndescription, history', prompt)
+        fill = prompt.split('## Missing Fields to Fill\n', 1)[1].split('\n', 1)[0].split(', ')
+        self.assertIn('start_year', fill)
+        self.assertIn('features', fill)
+        self.assertNotIn('wikipedia_url', fill)
+        for feature in _get_missing_features(self.current):
+            self.assertIn(f'- {feature.slug} (', prompt)
+        pending = self.system.pending_version()
+        self.assertEqual(pending.history, 'Created by Method Man in 1993.')
+        self.assertEqual(pending.start_year, 1993)
+        self.assertEqual(pending.system_url, self.current.system_url)
+
+
+class EnrichOrgRefreshAllFieldsTestCase(TestCase):
+    """--fields=* requests every Organization field, but only the empty URL fields."""
+
+    fixtures = _ORG_FIXTURES
+
+    def setUp(self):
+        self.org = Organization.objects.get(slug='wu-tang-financial')
+        self.org.description = 'Old description.'
+        self.org.url = CitationUrl.objects.create(url='https://wu-tang-financial.example/',
+                                                  status=CitationUrl.Status.VALID)
+        self.org.linkedin_url = None
+        self.org.save(update_fields=['description', 'url', 'linkedin_url'])
+        self.cmd = EnrichOrgCommand(stdout=StringIO(), stderr=StringIO())
+
+    def test_refresh_all_org_fields(self):
+        from dbdb.core.management.commands.enrich_organization import ORG_ALL_FIELDS, _refresh_all_org_fields
+        fields = _refresh_all_org_fields(self.org)
+        self.assertIn('description', fields)
+        self.assertIn('linkedin_url', fields)
+        self.assertNotIn('url', fields)
+        self.assertEqual(set(ORG_ALL_FIELDS) - set(fields), {'url'} | {
+            f for f in ('wikipedia_url', 'crunchbase_url') if getattr(self.org, f'{f}_id')})
+
+    def test_wildcard_refreshes_populated_description(self):
+        enricher = _RecordingEnricher({'description': 'A financial firm run by Raekwon.', 'citations': []})
+        with patch.object(BaseEnricher, 'create', return_value=enricher):
+            self.cmd._enrich_one(self.org, _options(mode='enrich', fields='*'))
+        self.assertIn('description', enricher.prompts[0])
+        self.assertIn('Missing fields: description', self.cmd.stdout.getvalue())
+        self.org.refresh_from_db()
+        self.assertEqual(self.org.description, 'A financial firm run by Raekwon.')
