@@ -1677,7 +1677,9 @@ div.systems-extra { margin-top: 20px; }
 a.activity-level-link:hover .activity-level { filter: brightness(1.2); }
 
 /* 52-week commit sparkline in the factbox (templates/components/_activity_sparkline.html) */
-.activity-spark { vertical-align: middle; overflow: visible; }
+/* Scales down (keeping its aspect ratio) when the factbox column is narrower than the sparkline */
+.activity-spark { vertical-align: middle; overflow: visible; min-width: 0; max-width: 100%; height: auto; }
+.activity-spark-link { min-width: 0; }
 .activity-spark rect { fill: var(--chart-1); }
 .activity-spark-base { stroke: var(--chart-grid); stroke-width: 1; }
 a.activity-spark-link:hover .activity-spark rect { fill: var(--accent-2); }

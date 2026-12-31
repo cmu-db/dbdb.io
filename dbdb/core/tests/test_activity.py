@@ -504,7 +504,9 @@ class ActivityPagesTestCase(TestCase):
         response = self.client.get(reverse('system', args=['shaolin-db']))
         # Merged into the Source Code fact
         self.assertNotContains(response, '<dt>Git Activity</dt>')
-        self.assertContains(response, 'Activity: <a href="/db/shaolin-db/activity"')
+        # The label sits on its own line above the level badge and sparkline
+        self.assertContains(response, '<span class="d-block small text-muted">Activity:</span>')
+        self.assertContains(response, '<span class="flex-shrink-0"><a href="/db/shaolin-db/activity"')
         self.assertContains(response, 'title="View the source repo activity charts"><i class="fa-solid fa-circle-info"></i>')
         self.assertContains(response, 'class="activity-level activity-level-high px-1"')
         self.assertContains(response, 'title="50th percentile of 1 tracked repositories (12 commits by 3 authors in the last year)"')
