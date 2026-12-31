@@ -8,7 +8,7 @@ from io import StringIO
 from django.core.management import CommandError, call_command
 from django.test import TestCase, override_settings
 
-from dbdb.core.models import Feature, System, SystemFeature, SystemVersion
+from dbdb.core.models import Feature, System, SystemFeature, SystemSearchText, SystemVersion
 
 
 class ImportSystemsTestCase(TestCase):
@@ -115,6 +115,27 @@ class ImportSystemsTestCase(TestCase):
         ], '--dry-run')
         self.assertFalse(System.objects.filter(slug='inspectahdb').exists())
         self.assertIn('SQL', out)
+
+    def test_former_names_saved_and_searchable(self):
+        out, _ = self._run([
+            ['name', 'former_names', 'description'],
+            ['GhostfaceDB', 'Ironman DB, Supreme Clientele', 'Fishscale'],
+        ])
+        sv = SystemVersion.objects.get(system__slug='ghostfacedb', is_current=True)
+        self.assertEqual(sv.former_names, ['Ironman DB', 'Supreme Clientele'])
+        search_text = SystemSearchText.objects.get(system=sv.system)
+        self.assertEqual(search_text.name, 'GhostfaceDB')
+        self.assertIn('ironman', search_text.search_text.lower())
+        self.assertIn('Ironman DB, Supreme Clientele', out)
+
+    def test_former_names_in_dry_run_table(self):
+        out, _ = self._run([
+            ['name', 'former_names'],
+            ['RaekwonDB', 'Chef DB'],
+        ], '--dry-run')
+        row = next(line for line in out.splitlines() if 'RaekwonDB' in line)
+        self.assertIn('Chef DB', row)
+        self.assertFalse(System.objects.filter(slug='raekwondb').exists())
 
     def test_table_column_order(self):
         out, _ = self._run([
