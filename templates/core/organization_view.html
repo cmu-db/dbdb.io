@@ -45,7 +45,7 @@
         {% if org.org_type %}
         <div class="fact">
             <dt>Org Type</dt>
-            <dd>{% if org.org_type_obj.icon %}<i class="{{ org.org_type_obj.icon }}"></i> {% endif %}{{ org.get_org_type_display }}</dd>
+            <dd class="text-nowrap">{% if org.org_type_obj.icon %}<i class="{{ org.org_type_obj.icon }}"></i> {% endif %}<span class="text-wrap">{{ org.get_org_type_display }}</span></dd>
         </div>
         {% endif %}
         {% if org.url %}
@@ -70,7 +70,7 @@
         <link rel="stylesheet" href="{% static 'flags/sprite.css' %}">
         <div class="fact">
             <dt>Country of Origin</dt>
-            <dd>{% for country in org.countries %}{% if not forloop.first %}, {% endif %}<i class="{{ country.flag_css }}"></i> {{ country }}{% endfor %}</dd></div>
+            <dd>{% for country in org.countries %}{% if not forloop.first %}, {% endif %}<span class="text-nowrap"><i class="{{ country.flag_css }}"></i> <span class="text-wrap">{{ country }}</span></span>{% endfor %}</dd></div>
         {% endif %}
         {% if org.former_names %}
         <div class="fact">
@@ -92,7 +92,7 @@
                 {% else %}
                     {{ org.stock_symbol }}
                 {% endif %}
-                {% if org.stock_delisted %}</s> <span class="cite-meta ms-1"><i class="fa-solid fa-skull-crossbones"></i>Delisted</span>{% endif %}
+                {% if org.stock_delisted %}</s> <span class="cite-meta ms-1 text-nowrap"><i class="fa-solid fa-skull-crossbones"></i>Delisted</span>{% endif %}
             </dd>
         </div>
         {% endif %}

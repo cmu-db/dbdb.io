@@ -5,6 +5,9 @@ from django.core.management.base import BaseCommand
 
 LOG = logging.getLogger(__name__)
 
+# --fields value of an EnricherBaseCommand that requests every field
+ALL_FIELDS_WILDCARD = '*'
+
 
 class DbdbBaseCommand(BaseCommand):
     """
@@ -41,6 +44,8 @@ class EnricherBaseCommand(DbdbBaseCommand):
     # Help text for the positional KEYWORD arguments; subclasses override it
     # to describe how they match keywords
     keywords_help = 'One or more slugs or name keywords to match'
+    # Help text for --fields; subclasses override it to describe extra values
+    fields_help = 'Comma-separated list of field names to target'
 
     def add_arguments(self, parser):
         super().add_arguments(parser)
@@ -51,7 +56,7 @@ class EnricherBaseCommand(DbdbBaseCommand):
         parser.add_argument('--dry-run', action='store_true',
                             help='Show what would be filled without saving')
         parser.add_argument('--fields', default=None,
-                            help='Comma-separated list of field names to target')
+                            help=self.fields_help)
         parser.add_argument('--model', default=None,
                             help='Override LLM model name')
         parser.add_argument('--enricher', required=False, default=None, choices=enricher_choices,

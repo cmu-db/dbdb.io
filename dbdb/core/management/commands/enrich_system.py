@@ -14,6 +14,23 @@ For each empty field on the current SystemVersion, the command:
   3. Validates the LLM-suggested citations via fetch_url_metadata()
   4. Saves a new SystemVersion with approved=False (pending) containing only the
      suggested values for fields that were empty — existing data is never overwritten
+     unless a field is requested explicitly (--fields or --force-field)
+
+For each missing Feature, the LLM selects the options and also gives a short
+description of how the system implements them and URLs documenting them, which
+are saved on the SystemFeature.
+
+When description or history is requested although it already has text, the LLM
+is given the current text and its citations and asked to revise it (keeping the
+accurate facts and removing time-sensitive claims such as the latest release),
+not to write it from scratch. For example:
+
+    python manage.py enrich_system couchdb --fields history --enricher chatgpt
+
+--fields='*' refreshes every field at once: description and history are revised,
+the other text, year, and attribute fields are asked for again, and every
+missing Feature is filled. URL fields are only filled when empty, so a known
+URL is never replaced by one the LLM guessed.
 
 With --start-year-from-git, a missing start_year is taken from the year of the
 first commit in the system's sourcerepo_url (any git host), reusing the clone in
@@ -34,7 +51,7 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import CommandError
 from django.db.models import Q
 from django.utils import timezone
-from dbdb.core.management.base import EnricherBaseCommand
+from dbdb.core.management.base import ALL_FIELDS_WILDCARD, EnricherBaseCommand
 from django.db import transaction
 
 from dbdb.core.models import (
@@ -44,6 +61,7 @@ from dbdb.core.models import (
 )
 from dbdb.core.utils.citations import crawl_citation_url, normalize_url, process_citation_url
 from dbdb.core.utils.enrichment import BaseEnricher, build_system_enrichment_tool, build_url_extraction_tool
+from dbdb.core.utils.enrichment.schema import feature_key
 from dbdb.core.utils.repositories import GitHubCollector
 from dbdb.core.utils.repository import get_repo_start_year
 from dbdb.core.utils.versions import clone_system_version, finalize_new_version
@@ -59,6 +77,7 @@ SIMPLE_TEXT_FIELDS = ('description', 'history')
 INT_FIELDS = ('start_year', 'end_year')
 URL_FK_FIELDS = ('system_url', 'docs_url', 'blog_url', 'sourcerepo_url', 'wikipedia_url', 'twitter_url')
 M2M_ATTR_FIELDS = ('project_types', 'licenses', 'oses', 'written_in', 'tags')
+ALL_FIELDS = SIMPLE_TEXT_FIELDS + INT_FIELDS + URL_FK_FIELDS + M2M_ATTR_FIELDS
 # Maps M2M field name → Attribute slug
 M2M_ATTR_SLUGS = {
     'project_types': 'project-type',
@@ -96,13 +115,22 @@ def _get_missing_fields(version: SystemVersion, requested: list[str] | None,
     if requested:
         fields = list(requested)
     else:
-        all_fields = list(SIMPLE_TEXT_FIELDS) + list(INT_FIELDS) + list(URL_FK_FIELDS) + list(M2M_ATTR_FIELDS)
-        fields = [f for f in all_fields if _is_field_empty(version, f)]
+        fields = [f for f in ALL_FIELDS if _is_field_empty(version, f)]
     for f in (force or ()):
         if f not in fields:
             fields.append(f)
     return fields
 
+
+
+def _refresh_all_fields(version: SystemVersion) -> list[str]:
+    """
+    The fields requested by --fields=*: every text, year, and attribute field, so
+    that existing values are refreshed (description and history are revised), but
+    only the URL fields that are empty, so that a known URL is never replaced by
+    one the LLM guessed.
+    """
+    return [f for f in ALL_FIELDS if f not in URL_FK_FIELDS or _is_field_empty(version, f)]
 
 
 def _crawl_existing_urls(
@@ -154,6 +182,31 @@ def _query_systems_missing_field(field: str):
     return System.objects.filter(versions__in=sv_qs).order_by('name')
 
 
+def _feature_selection(value) -> tuple[list[str], str, list[str]]:
+    """(option slugs, description, citation URLs) of one feature in the LLM's answer.
+
+    The answer is normally {'options': ..., 'description': ..., 'citations': [...]};
+    a bare slug or list of slugs is accepted too.
+    """
+    if not isinstance(value, dict):
+        value = {'options': value}
+    options = value.get('options') or []
+    if isinstance(options, str):
+        options = [options]
+    citations = [u for u in (value.get('citations') or []) if isinstance(u, str) and u.strip()]
+    return [o for o in options if o], (value.get('description') or '').strip(), citations
+
+
+def _feature_citations(enrichment: dict, features: list[Feature]) -> list[dict]:
+    """The citations given inside each feature, as {'url', 'fields'} entries for validation."""
+    entries = []
+    for feature in features:
+        key = feature_key(feature)
+        if key in enrichment:
+            entries.extend({'url': url, 'fields': [key]} for url in _feature_selection(enrichment[key])[2])
+    return entries
+
+
 def _get_missing_features(version: SystemVersion) -> list[Feature]:
     """Return Features that have no options set on *version*."""
     existing_feature_ids = set(
@@ -169,15 +222,17 @@ class Command(EnricherBaseCommand):
     help = 'Fill missing SystemVersion fields using an LLM and save a pending version'
     keywords_help = ('One or more systems to match: a numeric keyword matches System.id exactly, '
                      'anything else matches slugs containing it')
+    fields_help = ('Comma-separated list of field names or Feature slugs to target, even if already '
+                   f'populated. Use {ALL_FIELDS_WILDCARD!r} to refresh every field (only empty URL fields) '
+                   'and fill every missing Feature.')
 
     def add_arguments(self, parser: ArgumentParser):
         super().add_arguments(parser)
         parser.add_argument('--per-feature', action='store_true',
                             help='One LLM call per missing Feature (slower, more targeted)')
-        all_fields = list(SIMPLE_TEXT_FIELDS) + list(INT_FIELDS) + list(URL_FK_FIELDS) + list(M2M_ATTR_FIELDS)
         parser.add_argument('--missing', metavar='FIELD_OR_FEATURE', default=None,
                             help=f'Process every system whose current version is missing FIELD_OR_FEATURE. '
-                                 f'Pass a regular field name ({", ".join(all_fields)}) or a Feature slug '
+                                 f'Pass a regular field name ({", ".join(ALL_FIELDS)}) or a Feature slug '
                                  f'(e.g. data-model) to target systems missing that feature.')
         parser.add_argument('--add-tag', metavar='TAG', default=None,
                             help='Create a new approved SystemVersion adding TAG to the target '
@@ -206,12 +261,11 @@ class Command(EnricherBaseCommand):
             self.stdout.write(f"Tag: {tag_option.name} (slug={tag_option.slug})")
 
         if missing_field:
-            all_fields = list(SIMPLE_TEXT_FIELDS) + list(INT_FIELDS) + list(URL_FK_FIELDS) + list(M2M_ATTR_FIELDS)
-            if missing_field not in all_fields:
+            if missing_field not in ALL_FIELDS:
                 if not Feature.objects.filter(slug=missing_field).exists():
                     raise CommandError(
                         f"'{missing_field}' is not a recognised field or Feature slug. "
-                        f"Valid fields: {', '.join(all_fields)}"
+                        f"Valid fields: {', '.join(ALL_FIELDS)}"
                     )
             for system in _query_systems_missing_field(missing_field):
                 seen[system.pk] = system
@@ -444,6 +498,7 @@ class Command(EnricherBaseCommand):
             [f.strip() for f in options['fields'].split(',')]
             if options['fields'] else None
         )
+        refresh_all = requested_fields is not None and ALL_FIELDS_WILDCARD in requested_fields
 
         self.stdout.write(f"System: {system.name} (current ver #{current.ver})")
         enricher = BaseEnricher.create(options['enricher'])
@@ -452,7 +507,10 @@ class Command(EnricherBaseCommand):
         skip_fields = set(options['skip_field'])
         force_fields = set(options.get('force_field') or [])
         missing_features = [f for f in _get_missing_features(current) if f.slug not in skip_fields]
-        if requested_fields is not None:
+        if refresh_all:
+            # --fields=* requests every field, even populated ones, and every missing feature
+            candidate_fields = _get_missing_fields(current, _refresh_all_fields(current), force=force_fields)
+        elif requested_fields is not None:
             # --fields restricts features too: only those whose slug is listed
             feature_slugs = {f.slug for f in Feature.objects.all()}
             missing_features = [f for f in missing_features if f.slug in requested_fields]
@@ -612,10 +670,8 @@ class Command(EnricherBaseCommand):
             # Create SystemFeature rows for suggested features
             features_filled = []
             for feature in missing_features:
-                key = f"feature_{feature.get_sanitized_label()}"
-                option_slugs = enrichment.get(key, [])
-                if isinstance(option_slugs, str):
-                    option_slugs = [option_slugs]
+                key = feature_key(feature)
+                option_slugs, feature_desc, _ = _feature_selection(enrichment.get(key))
                 if not option_slugs:
                     continue
                 opts = list(
@@ -633,7 +689,15 @@ class Command(EnricherBaseCommand):
                     defaults={'system': None},
                 )
                 sf.options.set(opts)
+                if feature_desc:
+                    sf.description = feature_desc
+                    sf.save(update_fields=['description'])
+                feature_cites = [cite_obj for cite_obj, fields in valid_citations.values() if key in fields]
+                if feature_cites:
+                    sf.citations.add(*feature_cites)
                 self.stdout.write(f"  feat  {feature.label}: {', '.join(o.value for o in opts)}")
+                for cite_obj in feature_cites:
+                    self.stdout.write(f"  cite  {feature.label}: {cite_obj.url}")
                 features_filled.append(feature.slug)
 
             # Update comment with the list of changed fields, appending to any existing text
@@ -711,6 +775,14 @@ class Command(EnricherBaseCommand):
             .order_by('name')
         )
 
+        # --- 4b. Text fields to revise rather than rewrite ---
+        # A description or history requested although it already has text (via
+        # --fields or --force-field) is given to the LLM to improve, not replace
+        revise_fields = [f for f in SIMPLE_TEXT_FIELDS
+                         if f in missing_fields and not _is_field_empty(current, f)]
+        if revise_fields:
+            self.stdout.write(f"Revising existing text: {', '.join(revise_fields)}")
+
         # --- 5. Call LLM ---
 
         org_names = [o.name for o in current.developer_orgs.all()]
@@ -722,7 +794,7 @@ class Command(EnricherBaseCommand):
             prompt = enricher.build_system_prompt(system=system, current_version=current,
                                                   fields=missing_fields + (['features'] if missing_features else []),
                                                   features=missing_features, attributes=attributes,
-                                                  crawled_pages=crawled_pages)
+                                                  crawled_pages=crawled_pages, revise_fields=revise_fields)
             LOG.debug(prompt)
             # sys.exit(1)
             try:
@@ -735,7 +807,8 @@ class Command(EnricherBaseCommand):
             if missing_fields:
                 self.stdout.write("Calling LLM for metadata fields...")
                 prompt = enricher.build_system_prompt(system=system, current_version=current, fields=missing_fields,
-                                                      features=[], attributes=attributes, crawled_pages=crawled_pages)
+                                                      features=[], attributes=attributes, crawled_pages=crawled_pages,
+                                                      revise_fields=revise_fields)
                 try:
                     tool = build_system_enrichment_tool(missing_fields, [], attributes)
                     enrichment = enricher.call_llm(prompt, tool, model_override, dry_run=dry_run)
@@ -749,7 +822,7 @@ class Command(EnricherBaseCommand):
                 try:
                     feature_tool = build_system_enrichment_tool([], [feature], [])
                     result = enricher.call_llm(prompt, feature_tool, model_override, dry_run=dry_run)
-                    key = f"feature_{feature.get_sanitized_label()}"
+                    key = feature_key(feature)
                     if key in result:
                         enrichment[key] = result[key]
                     enrichment['citations'].extend(result.get('citations', []))
@@ -758,7 +831,7 @@ class Command(EnricherBaseCommand):
 
         # --- 6. Validate citations ---
         self.stdout.write("Validating citations...")
-        raw_citations = enrichment.get('citations', [])
+        raw_citations = list(enrichment.get('citations') or []) + _feature_citations(enrichment, missing_features)
         valid_citations = enricher.validate_citations(raw_citations, system, skip_spamcheck=options['skip_spamcheck'])
         self.stdout.write(f"  {len(valid_citations)}/{len(raw_citations)} citations valid")
 

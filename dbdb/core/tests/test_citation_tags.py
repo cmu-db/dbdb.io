@@ -52,9 +52,11 @@ class CitationFactboxLinkTagTestCase(TestCase):
         c = CitationUrl.objects.create(url='https://odb.example.com/', status=Status.DEAD)
         html = _render('{% citation_factbox_link c label="ODB" icon="fa-brands fa-twitter" %}', c=c)
         self.assertIn('href="https://odb.example.com/"', html)
-        self.assertIn('<i class="fa-brands fa-twitter"></i>ODB', html)
+        # The icon is kept on the same line as its label
+        self.assertIn('<a class="text-nowrap" href="https://odb.example.com/"', html)
+        self.assertIn('<i class="fa-brands fa-twitter"></i><span class="text-wrap">ODB</span>', html)
         # No whitespace after the label inside the box
-        self.assertRegex(html, r'<span class="cite-meta ms-1 px-1"[^>]*><i class="fa-solid fa-skull-crossbones"></i>Dead</span>')
+        self.assertRegex(html, r'<span class="cite-meta ms-1 px-1 text-nowrap"[^>]*><i class="fa-solid fa-skull-crossbones"></i>Dead</span>')
         self.assertNotIn(ARCHIVE, html)
         self.assertNotIn('line-through', html)
 
@@ -187,14 +189,14 @@ class FactboxShortUrlPageTestCase(TestCase):
         html = self.client.get(reverse('system', args=['sqlite'])).content.decode()
 
         source = _fact(html, 'Source Code')
-        self.assertIn('<i class="fa-brands fa-github"></i>/wu-tang/clan</a>', source)
+        self.assertIn('<i class="fa-brands fa-github"></i><span class="text-wrap">/wu-tang/clan</span></a>', source)
         self.assertIn('title="https://github.com/wu-tang/clan"', source)
-        self.assertIn('<i class="fa-brands fa-wikipedia-w"></i>Wu-Tang Clan</a>', _fact(html, 'Wikipedia'))
+        self.assertIn('<i class="fa-brands fa-wikipedia-w"></i><span class="text-wrap">Wu-Tang Clan</span></a>', _fact(html, 'Wikipedia'))
 
     def test_organization_factbox_short_urls(self):
         cb = CitationUrl.objects.create(url='https://www.crunchbase.com/organization/shaolin', status=Status.VALID)
         site = CitationUrl.objects.create(url='https://shaolin.example.com/', status=Status.VALID)
         Organization.objects.create(name='Shaolin', slug='shaolin', url=site, crunchbase_url=cb)
         html = self.client.get(reverse('organization', args=['shaolin'])).content.decode()
-        self.assertIn('<i class="fa-solid fa-sack-dollar"></i>/organization/shaolin</a>', _fact(html, 'Crunchbase'))
-        self.assertIn('<i class="fa-solid fa-globe"></i>shaolin.example.com</a>', _fact(html, 'Website'))
+        self.assertIn('<i class="fa-solid fa-sack-dollar"></i><span class="text-wrap">/organization/shaolin</span></a>', _fact(html, 'Crunchbase'))
+        self.assertIn('<i class="fa-solid fa-globe"></i><span class="text-wrap">shaolin.example.com</span></a>', _fact(html, 'Website'))

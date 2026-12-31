@@ -10,6 +10,10 @@ For each empty field on the Organization, the command:
   3. Calls the LLM with the ORG_ENRICHMENT_TOOL schema (save_org_enrichment)
   4. Validates LLM-suggested citations
   5. Saves directly to the Organization row (no versioning / pending flow)
+
+--fields='*' refreshes every field at once, even populated ones, except that URL
+fields are only filled when empty, so a known URL is never replaced by one the
+LLM guessed. Since the result is saved directly, try it with --dry-run first.
 """
 import logging
 import re
@@ -27,7 +31,7 @@ from django.utils import timezone
 from django.utils.text import slugify
 from django_countries.fields import CountryField
 
-from dbdb.core.management.base import EnricherBaseCommand
+from dbdb.core.management.base import ALL_FIELDS_WILDCARD, EnricherBaseCommand
 from dbdb.core.models import AttributeOption, CitationUrl, Organization, OrgType, SystemVersion
 from dbdb.core.utils.citations import crawl_citation_url, normalize_url, process_citation_url
 from dbdb.core.utils.enrichment import BaseEnricher, build_org_enrichment_tool, build_url_extraction_tool
@@ -93,6 +97,11 @@ def _get_missing_org_fields(org: Organization, requested: list[str] | None,
         if f not in fields:
             fields.append(f)
     return fields
+
+
+def _refresh_all_org_fields(org: Organization) -> list[str]:
+    """The fields requested by --fields=*: every field, but only the URL fields that are empty."""
+    return [f for f in ORG_ALL_FIELDS if _org_field_type(f) != 'url' or _is_org_field_empty(org, f)]
 
 
 def _generate_unique_org_slug(name: str, exclude_pk: int | None = None) -> str:
@@ -188,6 +197,8 @@ def _crawl_org_urls(org: Organization, recrawl_after: int = 7, skip_spamcheck: b
 
 class Command(EnricherBaseCommand):
     help = 'Fill missing Organization fields using an LLM'
+    fields_help = ('Comma-separated list of field names to target, even if already populated. '
+                   f'Use {ALL_FIELDS_WILDCARD!r} to refresh every field (only empty URL fields).')
 
     def add_arguments(self, parser: ArgumentParser):
         super().add_arguments(parser)
@@ -284,6 +295,8 @@ class Command(EnricherBaseCommand):
             [f.strip() for f in options['fields'].split(',')]
             if options['fields'] else None
         )
+        if requested_fields is not None and ALL_FIELDS_WILDCARD in requested_fields:
+            requested_fields = _refresh_all_org_fields(org)
 
         self.stdout.write(f"Organization: {org.name} (slug: {org.slug})")
         enricher = BaseEnricher.create(options['enricher'])

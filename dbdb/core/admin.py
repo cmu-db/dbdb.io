@@ -1,3 +1,6 @@
+# stdlib imports
+import os
+
 # django imports
 from django import forms
 from django.conf import settings
@@ -367,8 +370,28 @@ class LogoUploadAdminMixin:
         super().save_model(request, obj, form, change)
 
 
+class LogoAdminForm(forms.ModelForm):
+    """Rejects an image whose contents are identical to another Logo's (hashes are unique)."""
+
+    class Meta:
+        model = Logo
+        fields = '__all__'
+
+    def clean_image(self):
+        image = self.cleaned_data.get('image')
+        if image and 'image' in self.changed_data:
+            duplicate = Logo.objects.filter(hash=logo_utils.file_hash(image)).exclude(pk=self.instance.pk).first()
+            if duplicate is not None:
+                url = reverse('admin:core_logo_change', args=[duplicate.pk])
+                raise forms.ValidationError(format_html(
+                    'An identical logo already exists: <a href="{}">{}</a>', url, duplicate))
+        return image
+
+
 @admin.register(Logo)
 class LogoAdmin(admin.ModelAdmin):
+    form = LogoAdminForm
+
     class Media:
         css = {'all': ('core/css/admin.css',)}
 
@@ -389,8 +412,12 @@ class LogoAdmin(admin.ModelAdmin):
         )
 
     def save_model(self, request, obj, form, change):
-        # Keep hash/size/dimensions/colors in sync when the image file is replaced
+        # Keep hash/size/dimensions/colors in sync when the image file is added or replaced.
+        # The upload is only written to storage when the model is saved, so store it first
+        # for refresh_metadata() to read it.
         if 'image' in form.changed_data:
+            upload = form.cleaned_data['image']
+            obj.image.save(os.path.basename(upload.name), upload, save=False)
             obj.refresh_metadata(save=False)
         super().save_model(request, obj, form, change)
 

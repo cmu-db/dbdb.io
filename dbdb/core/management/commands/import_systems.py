@@ -65,9 +65,10 @@ from django.db.models import Q
 from dbdb.core.management.base import DbdbBaseCommand
 from dbdb.core.models import (
     AttributeOption, CitationUrl, Feature, FeatureOption, Logo, Organization, System,
-    SystemFeature, SystemVersion,
+    SystemFeature, SystemSearchText, SystemVersion,
 )
 from dbdb.core.utils.citations import normalize_url, process_citation_url
+from dbdb.core.utils.searchtext import generate_searchtext
 from dbdb.core.utils.repository import get_repo_start_year
 
 LOG = logging.getLogger(__name__)
@@ -164,6 +165,11 @@ def _resolve_feature_options(feature: Feature, raw: str) -> tuple[list, list[str
         else:
             unmatched.append(token)
     return opts, unmatched
+
+
+def _split_names(raw: str) -> list[str]:
+    """Split a comma-separated list of names (e.g. former_names), dropping blanks."""
+    return [v.strip() for v in raw.split(',') if v.strip()]
 
 
 def _resolve_systems(raw: str) -> list:
@@ -546,6 +552,9 @@ class Command(DbdbBaseCommand):
             result[field] = ', '.join(o.name for o in opts)
         for field, systems in system_m2m.items():
             result[field] = ', '.join(s.name for s in systems)
+        for f in _ARRAY_FIELDS:
+            if f in field_values:
+                result[f] = ', '.join(_split_names(field_values[f]))
         for field, (_, opts) in feature_opts.items():
             result[field] = ', '.join(o.value for o in opts)
 
@@ -574,7 +583,7 @@ class Command(DbdbBaseCommand):
                     setattr(sv, f, field_values[f])
             for f in _ARRAY_FIELDS:
                 if f in field_values:
-                    setattr(sv, f, [v.strip() for v in field_values[f].split(',') if v.strip()])
+                    setattr(sv, f, _split_names(field_values[f]))
             for f in _INT_FIELDS:
                 if f in field_values:
                     try:
@@ -621,5 +630,12 @@ class Command(DbdbBaseCommand):
             # Always add "Open Source" if a source repo is present.
             if sv.sourcerepo_url and open_source_opt:
                 sv.project_types.add(open_source_opt)
+
+            # Search index (name, former names, tags, ...): built last so that
+            # it sees the M2M fields set above.
+            SystemSearchText.objects.update_or_create(
+                system=system,
+                defaults={'name': name, 'search_text': generate_searchtext(sv)},
+            )
 
         return result

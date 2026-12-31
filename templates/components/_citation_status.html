@@ -12,6 +12,6 @@ Keep the label text flush against </span>: whitespace there shows up as a traili
     <span class="cite-meta me-1">{% if c.status == Status.DEAD %}<i class="fa-solid fa-skull-crossbones"></i>Dead{% else %}<i class="fa-solid fa-poo"></i>Spam{% endif %} &mdash; Check Archive <i class="fas fa-external-link-alt"></i></span>
     </a>
 {% else %}
-    <span class="cite-meta ms-1 px-1" title="{% if c.status == Status.DEAD %}URL is no longer available{% else %}URL was flagged as spam{% endif %}">{% if c.status == Status.DEAD %}<i class="fa-solid fa-skull-crossbones"></i>Dead{% else %}<i class="fa-solid fa-poo"></i>Spam{% endif %}</span>
+    <span class="cite-meta ms-1 px-1 text-nowrap" title="{% if c.status == Status.DEAD %}URL is no longer available{% else %}URL was flagged as spam{% endif %}">{% if c.status == Status.DEAD %}<i class="fa-solid fa-skull-crossbones"></i>Dead{% else %}<i class="fa-solid fa-poo"></i>Spam{% endif %}</span>
 {% endif %}
 {% endif %}

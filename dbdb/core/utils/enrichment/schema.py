@@ -17,7 +17,8 @@ _SYSTEM_PROMPT_COMMON = (
 _SYSTEM_PROMPTS: dict[str, str] = {
     "save_enrichment": (
         _SYSTEM_PROMPT_COMMON
-        + " Your task is to fill in missing information about {db_desc} "
+        + " Your task is to fill in missing information about {db_desc}, "
+        "or to improve existing information when asked to, "
         "based on the page content provided and your training knowledge. "
         "All feature option slugs and attribute option slugs MUST exactly match the "
         "taxonomy provided - do not invent new slugs."
@@ -52,11 +53,22 @@ def get_system_prompt(tool_name: str, name: str = '', organization: str = '') ->
 _SYSTEM_FIELD_SCHEMAS: dict[str, dict] = {
     "description": {
         "type": "string",
-        "description": "Prose summary of what the system is and the workloads it targets.",
+        "description": (
+            "Prose summary of what the system is and the workloads it targets. "
+            "Do not mention version numbers, the latest release, or whether the "
+            "system is under active development."
+        ),
     },
     "history": {
         "type": "string",
-        "description": "Narrative of the system's origins, milestones, and lineage.",
+        "description": (
+            "Narrative of the system's origins, milestones, and lineage: when and where it "
+            "was created and by whom, its first public release, license changes, moves to "
+            "a foundation or another organization, acquisitions, forks, and major "
+            "architectural changes. Do not list individual releases or their dates unless "
+            "the release was a major milestone, never state which release is the latest, "
+            "and do not say that the system is under active development."
+        ),
     },
     "start_year": {
         "type": "integer",
@@ -110,6 +122,46 @@ _SYSTEM_CITATIONS_SCHEMA = {
 }
 
 
+def feature_key(feature) -> str:
+    """The save_enrichment property name of a Feature."""
+    return f"feature_{feature.get_sanitized_label()}"
+
+
+def _feature_schema(feature) -> dict:
+    """Property for one Feature: the selected options, how the system implements them, and sources."""
+    slugs = [opt.slug for opt in feature.options.all()]
+    if feature.multivalued:
+        options = {"type": "array", "items": {"type": "string", "enum": slugs}}
+    else:
+        options = {"type": "string", "enum": slugs}
+    options["description"] = feature.description or feature.label
+    return {
+        "type": "object",
+        "required": ["options"],
+        "description": f"The system's {feature.label}.",
+        "properties": {
+            "options": options,
+            "description": {
+                "type": "string",
+                "description": (
+                    "One to three sentences explaining how the system implements the selected "
+                    "options, naming the system and specific mechanisms (e.g. \"MySQL's InnoDB "
+                    "uses B+Tree indexes; it also supports R-Tree spatial indexes.\"). "
+                    "Do not repeat the option names alone or define the feature in general."
+                ),
+            },
+            "citations": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": (
+                    "URLs of pages that document the selected options for this system, preferably "
+                    "specific pages of the official documentation, not its homepage."
+                ),
+            },
+        },
+    }
+
+
 def build_system_enrichment_tool(
     missing_fields: list[str],
     missing_features: list,
@@ -142,20 +194,7 @@ def build_system_enrichment_tool(
 
     # Individual feature properties — flat keys, descriptions and option enums from the DB
     for feature in missing_features:
-        key = f"feature_{feature.get_sanitized_label()}"
-        slugs = [opt.slug for opt in feature.options.all()]
-        if feature.multivalued:
-            properties[key] = {
-                "type": "array",
-                "items": {"type": "string", "enum": slugs},
-                "description": feature.description or feature.label,
-            }
-        else:
-            properties[key] = {
-                "type": "string",
-                "enum": slugs,
-                "description": feature.description or feature.label,
-            }
+        properties[feature_key(feature)] = _feature_schema(feature)
 
     properties["citations"] = _SYSTEM_CITATIONS_SCHEMA
 
