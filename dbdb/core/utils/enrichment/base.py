@@ -55,9 +55,17 @@ _REVISION_RULES = (
 _FEATURE_RULES = (
     "## How to fill each feature\n"
     "For each feature, set 'options' to the option slugs that apply to this system, "
-    "'description' to one to three sentences explaining how this system implements them, "
-    "and 'citations' to the URLs of pages that document them (preferably specific pages "
-    "of the official documentation). Skip a feature you are not confident about.\n"
+    "and 'description' to one to three sentences explaining how this system implements them.\n"
+    "First copy the sentence that states it into 'evidence', and set 'covered' to whether it does.\n"
+    "Leave out the feature's key entirely when the system does not have the feature, when the "
+    "sources do not cover it, or when you are not confident. Never write that something is not "
+    "documented or not mentioned. Missing documentation is not evidence: select an option such "
+    "as 'not-supported' only if a source explicitly states that the system does not support it.\n"
+)
+
+_FEATURE_CITATION_RULES = (
+    "Set 'citations' to the URLs of the specific pages that document the selected options, "
+    "not the system's homepage or the front page of its documentation.\n"
 )
 
 
@@ -155,7 +163,7 @@ class BaseEnricher(ABC):
                 parts.append(f"- {attr.sv_field} ({attr.name}): {', '.join(opts)}\n")
 
         if features:
-            parts.append(_FEATURE_RULES)
+            parts.append(_FEATURE_RULES + _FEATURE_CITATION_RULES)
 
         parts.append(
             "\nUse the save_enrichment tool to return your answer. "
@@ -170,10 +178,12 @@ class BaseEnricher(ABC):
         system: System,
         feature: Feature,
         crawled_pages: dict[str, str],
-        max_chars: int | None = None,
+        docs_page: bool = False,
     ) -> str:
-        """*max_chars* limits the text of each page (default: DBDB_ENRICHMENT_CRAWLED_CHARS)."""
-        max_chars = max_chars or settings.DBDB_ENRICHMENT_CRAWLED_CHARS
+        """With *docs_page*, *crawled_pages* is the one documentation page chosen for the
+        feature: more of its text is given, the answer must be based on it, and no
+        citations are asked for because the page itself is the citation."""
+        max_chars = settings.DBDB_ENRICHMENT_DOCS_CHARS if docs_page else settings.DBDB_ENRICHMENT_CRAWLED_CHARS
         opts = [f"{o.slug}={o.value!r}" for o in feature.options.all()]
         parts = [
             f"# System: {system.name}\n",
@@ -185,6 +195,7 @@ class BaseEnricher(ABC):
             for url, text in crawled_pages.items():
                 parts.append(f"### {url}\n{text[:max_chars]}\n")
         parts.append(_FEATURE_RULES)
+        parts.append("Base your answer only on the page above.\n" if docs_page else _FEATURE_CITATION_RULES)
         parts.append(
             f"\nUse the save_enrichment tool. Only fill the {feature_key(feature)!r} key, "
             "and use only neutral, factual language."
@@ -215,7 +226,9 @@ class BaseEnricher(ABC):
             + f"Options: {opts}\n\n"
             f"## Documentation Pages\n{lines}\n"
             "Use the select_docs_page tool to return the number of the one page most likely to explain "
-            "which of these options the system uses and how. Return 0 if no page is likely to cover it."
+            "which of these options the system uses and how. Prefer reference and architecture pages. "
+            "Return 0 rather than a general page (e.g. an overview or a getting started guide) that is "
+            "unlikely to cover it."
         )
 
     def build_org_prompt(

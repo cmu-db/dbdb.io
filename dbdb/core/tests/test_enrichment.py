@@ -945,10 +945,12 @@ _INDEX_TEXT = 'Ghostface indexes are B+Trees. ' * 20
 class _DocsEnricher(BaseEnricher):
     """Picks documentation pages by URL and fills each feature with its first option."""
 
-    def __init__(self, contents: list[str], choices: dict[str, str]):
+    def __init__(self, contents: list[str], choices: dict[str, str], no_options: bool = False):
         self.contents = contents  # URL paths to put in the table of contents
         self.choices = choices    # feature label -> URL path of its page
+        self.no_options = no_options
         self.calls = []
+        self.schemas = []
 
     @staticmethod
     def _number(prompt: str, path: str) -> int:
@@ -962,6 +964,7 @@ class _DocsEnricher(BaseEnricher):
 
     def call_llm(self, user_prompt, tool_schema, model_override=None, dry_run=False):
         self.calls.append((tool_schema['name'], user_prompt))
+        self.schemas.append(tool_schema['input_schema'])
         if tool_schema['name'] == 'save_docs_contents':
             return {'pages': [{'link': self._number(user_prompt, p), 'title': f'Title of {p}'}
                               for p in self.contents]}
@@ -974,8 +977,8 @@ class _DocsEnricher(BaseEnricher):
             if key.startswith('feature_'):
                 options = schema['properties']['options']
                 slug = (options.get('items') or options)['enum'][0]
-                result[key] = {'options': [slug], 'description': 'It does.',
-                               'citations': ['https://invented.example/']}
+                result[key] = {'options': [] if self.no_options else [slug], 'description': 'It does.',
+                               'citations': ['https://invented.example/feature']}
         return result
 
 
@@ -1013,11 +1016,11 @@ class EnrichSystemDocsPagesTestCase(TestCase):
         }
 
     def _run(self, contents=('/manual/indexes', '/manual/storage'), choices=None, features=1,
-             rendered='', **overrides):
+             rendered='', no_options=False, **overrides):
         self.features = self.features[:features]
         if choices is None:
             choices = {f.label: '/manual/indexes' for f in self.features}
-        enricher = _DocsEnricher(contents, choices)
+        enricher = _DocsEnricher(contents, choices, no_options)
         opts = _options(**{'mode': 'enrich', 'per_feature': True,
                            'fields': ','.join(f.slug for f in self.features), **overrides})
         with patch.object(BaseEnricher, 'create', return_value=enricher), \
@@ -1048,6 +1051,35 @@ class EnrichSystemDocsPagesTestCase(TestCase):
         self.assertEqual([c.url for c in self._saved().citations.all()], [f'{_DOCS}/indexes'])
         self.assertEqual(self._saved().description, 'It does.')
         self.assertFalse(CitationUrl.objects.filter(url='https://invented.example/').exists())
+
+    def test_no_citations_requested_for_chosen_page(self):
+        enricher = self._run()
+        prompt, = enricher.prompts('save_enrichment')
+        self.assertIn('Base your answer only on the page above', prompt)
+        self.assertNotIn("'citations'", prompt)
+        properties = enricher.schemas[-1]['properties']
+        self.assertNotIn('citations', properties)
+        self.assertNotIn('citations', next(iter(properties.values()))['properties'])
+
+    def test_feature_without_options_is_not_saved(self):
+        for choices in (None, {}):  # from a documentation page, and from the fallback
+            with self.subTest(choices=choices):
+                self._run(choices=choices, no_options=True)
+                pending = self.system.pending_version()
+                self.assertFalse(pending.features.filter(feature=self.features[0]).exists())
+                self.assertFalse(CitationUrl.objects.filter(url__startswith='https://invented.example/feature').exists())
+                pending.delete()
+
+    def test_uncovered_feature_has_no_selection(self):
+        from dbdb.core.management.commands.enrich_system import _feature_selection
+        answer = {'evidence': 'GZA uses B+Trees.', 'covered': True, 'options': ['btree'], 'description': 'It does.'}
+        self.assertEqual(_feature_selection(answer), (['btree'], 'It does.', []))
+        for change in ({'covered': False}, {'evidence': ' '}):
+            self.assertEqual(_feature_selection({**answer, **change}), ([], '', []))
+
+    def test_hint_when_documentation_is_not_used(self):
+        self._run(per_feature=False)
+        self.assertIn('add --per-feature', self.cmd.stdout.getvalue())
 
     def test_contents_stored_without_fetching(self):
         existing = CitationUrl.objects.create(url=f'{_DOCS}/storage/', last_title='Old title')

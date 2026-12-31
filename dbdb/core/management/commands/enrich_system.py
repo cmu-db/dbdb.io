@@ -201,10 +201,13 @@ def _feature_selection(value) -> tuple[list[str], str, list[str]]:
     """(option slugs, description, citation URLs) of one feature in the LLM's answer.
 
     The answer is normally {'options': ..., 'description': ..., 'citations': [...]};
-    a bare slug or list of slugs is accepted too.
+    a bare slug or list of slugs is accepted too. There are no options if the
+    LLM said that the sources do not cover the feature or gave no evidence for it.
     """
     if not isinstance(value, dict):
         value = {'options': value}
+    if value.get('covered') is False or not str(value.get('evidence', 'not given')).strip():
+        return [], '', []
     options = value.get('options') or []
     if isinstance(options, str):
         options = [options]
@@ -218,7 +221,9 @@ def _feature_citations(enrichment: dict, features: list[Feature]) -> list[dict]:
     for feature in features:
         key = feature_key(feature)
         if key in enrichment:
-            entries.extend({'url': url, 'fields': [key]} for url in _feature_selection(enrichment[key])[2])
+            options, _, citations = _feature_selection(enrichment[key])
+            if options:  # otherwise the feature is not saved
+                entries.extend({'url': url, 'fields': [key]} for url in citations)
     return entries
 
 
@@ -829,6 +834,9 @@ class Command(EnricherBaseCommand):
 
         if not per_feature:
             # Single comprehensive call
+            if missing_features and current.docs_url_id:
+                self.stdout.write(self.style.WARNING(
+                    "  Not using the system's documentation pages for its features; add --per-feature to do so"))
             self.stdout.write("Calling LLM (single call)...")
             prompt = enricher.build_system_prompt(system=system, current_version=current,
                                                   fields=missing_fields + (['features'] if missing_features else []),
@@ -871,12 +879,11 @@ class Command(EnricherBaseCommand):
 
                 self.stdout.write(f"  Calling LLM for feature: {feature.label}")
                 if page:
-                    prompt = enricher.build_feature_prompt(system, feature, {page.url: page_text},
-                                                           max_chars=settings.DBDB_ENRICHMENT_DOCS_CHARS)
+                    prompt = enricher.build_feature_prompt(system, feature, {page.url: page_text}, docs_page=True)
                 else:
                     prompt = enricher.build_feature_prompt(system, feature, crawled_pages)
                 try:
-                    feature_tool = build_system_enrichment_tool([], [feature], [])
+                    feature_tool = build_system_enrichment_tool([], [feature], [], citations=page is None)
                     result = enricher.call_llm(prompt, feature_tool, model_override, dry_run=dry_run)
                     key = feature_key(feature)
                     if page:

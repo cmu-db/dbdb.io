@@ -137,19 +137,35 @@ def feature_key(feature) -> str:
     return f"feature_{feature.get_sanitized_label()}"
 
 
-def _feature_schema(feature) -> dict:
-    """Property for one Feature: the selected options, how the system implements them, and sources."""
+def _feature_schema(feature, citations: bool = True) -> dict:
+    """Property for one Feature: the selected options, how the system implements them, and
+    (with *citations*) sources."""
     slugs = [opt.slug for opt in feature.options.all()]
     if feature.multivalued:
         options = {"type": "array", "items": {"type": "string", "enum": slugs}}
     else:
         options = {"type": "string", "enum": slugs}
     options["description"] = feature.description or feature.label
-    return {
+    schema = {
         "type": "object",
-        "required": ["options"],
-        "description": f"The system's {feature.label}.",
+        "required": ["evidence", "covered", "options"],
+        "description": f"The system's {feature.label}. Omit it if the sources do not cover it.",
         "properties": {
+            # First, so that the LLM looks for support before it selects options
+            "evidence": {
+                "type": "string",
+                "description": (
+                    "The sentence of the sources, copied word for word, that states which options "
+                    "this system itself uses. Empty if there is none."
+                ),
+            },
+            "covered": {
+                "type": "boolean",
+                "description": (
+                    "True only if the evidence directly states the selected options. False if they "
+                    "would be a guess, or if the evidence is about another system or feature."
+                ),
+            },
             "options": options,
             "description": {
                 "type": "string",
@@ -170,17 +186,22 @@ def _feature_schema(feature) -> dict:
             },
         },
     }
+    if not citations:
+        del schema["properties"]["citations"]
+    return schema
 
 
 def build_system_enrichment_tool(
     missing_fields: list[str],
     missing_features: list,
     attributes: list,
+    citations: bool = True,
 ) -> dict:
     """Return a save_enrichment tool schema scoped to missing fields and features.
 
     missing_features: list[Feature] with options prefetched
     attributes:       list[Attribute] with options prefetched
+    citations:        whether to ask for the URLs that support the answer
     """
     properties: dict = {}
 
@@ -204,9 +225,10 @@ def build_system_enrichment_tool(
 
     # Individual feature properties — flat keys, descriptions and option enums from the DB
     for feature in missing_features:
-        properties[feature_key(feature)] = _feature_schema(feature)
+        properties[feature_key(feature)] = _feature_schema(feature, citations)
 
-    properties["citations"] = _SYSTEM_CITATIONS_SCHEMA
+    if citations:
+        properties["citations"] = _SYSTEM_CITATIONS_SCHEMA
 
     return {
         "name": "save_enrichment",
