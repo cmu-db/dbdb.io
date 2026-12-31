@@ -18,9 +18,10 @@ from dbdb.core.models import (
     SystemFeature,
     SystemVersion,
 )
+from dbdb.core.utils.logos import MASCOT_ATTRIBUTE_SLUG
 
 Stat = collections.namedtuple('Stat', ['label', 'items', 'search_field', 'systems', 'count', 'organizations'], defaults=[False])
-StatItem = collections.namedtuple('StatItem', ['label', 'value', 'slug', 'url'])
+StatItem = collections.namedtuple('StatItem', ['label', 'value', 'slug', 'url', 'icon'], defaults=[''])
 
 
 # ==============================================
@@ -120,7 +121,22 @@ class StatsView(MetadataMixin, View):
             .filter(count__gt=0)
             .order_by('-count')
         )
-        stat_items = [StatItem(opt.name, opt.count, opt.slug, None) for opt in options]
+        stat_items = [StatItem(opt.name, opt.count, opt.slug, None, opt.icon) for opt in options]
+        return Stat(title, stat_items[:limit], search_field, False, len(stat_items))
+
+    def get_mascot_stat(self, title, search_field, limit):
+        """Count current SystemVersions whose logo has each logo mascot category."""
+        sv_lookup = 'logo_mascots__systemversion_set'
+        options = (
+            AttributeOption.objects
+            .filter(attribute__slug=MASCOT_ATTRIBUTE_SLUG)
+            .annotate(
+                count=Count(sv_lookup, filter=Q(**{sv_lookup + '__is_current': True}), distinct=True)
+            )
+            .filter(count__gt=0)
+            .order_by('-count', 'name')
+        )
+        stat_items = [StatItem(opt.name, opt.count, opt.slug, None, opt.icon) for opt in options]
         return Stat(title, stat_items[:limit], search_field, False, len(stat_items))
 
     def get_feature_stat(self, title, feature_slug, limit):
@@ -208,7 +224,7 @@ class StatsView(MetadataMixin, View):
 
         # Countries
         if stats_type is None or stats_type == "country":
-            limit = -1 if stats_type == "country" else settings.DBDB_LEADERBOARD_NUM_ENTRIES
+            limit = None if stats_type == "country" else settings.DBDB_LEADERBOARD_NUM_ENTRIES
             stats.append( self.get_bycountries(limit) )
 
         all_values = System.objects.all()
@@ -217,12 +233,12 @@ class StatsView(MetadataMixin, View):
 
         # Data Model
         if stats_type is None or stats_type == "data-model":
-            limit = -1 if stats_type == "data-model" else settings.DBDB_LEADERBOARD_NUM_ENTRIES
+            limit = None if stats_type == "data-model" else settings.DBDB_LEADERBOARD_NUM_ENTRIES
             stats.append(self.get_feature_stat('Data Model', 'data-model', limit))
 
         # Query Interface
         if stats_type is None or stats_type == "query-interface":
-            limit = -1 if stats_type == "query-interface" else settings.DBDB_LEADERBOARD_NUM_ENTRIES
+            limit = None if stats_type == "query-interface" else settings.DBDB_LEADERBOARD_NUM_ENTRIES
             stats.append(self.get_feature_stat('Query Interface', 'query-interface', limit))
 
         # Compatibility
@@ -251,22 +267,37 @@ class StatsView(MetadataMixin, View):
 
         # Licenses
         if stats_type is None or stats_type == "license":
-            limit = -1 if stats_type == "license" else settings.DBDB_LEADERBOARD_NUM_ENTRIES
+            limit = None if stats_type == "license" else settings.DBDB_LEADERBOARD_NUM_ENTRIES
             stats.append(self.get_attributeoption_stat('Source Code License', 'license', 'system_licenses', 'license', limit))
 
         # Implementation Language
         if stats_type is None or stats_type == "programming":
-            limit = -1 if stats_type == "programming" else settings.DBDB_LEADERBOARD_NUM_ENTRIES
+            limit = None if stats_type == "programming" else settings.DBDB_LEADERBOARD_NUM_ENTRIES
             stats.append(self.get_attributeoption_stat('Implementation Language', 'programming-language', 'system_written_in', 'programming-language', limit))
 
         # Project Type
         if stats_type is None or stats_type == "project_type":
-            limit = -1 if stats_type == "project_type" else settings.DBDB_LEADERBOARD_NUM_ENTRIES
+            limit = None if stats_type == "project_type" else settings.DBDB_LEADERBOARD_NUM_ENTRIES
             stats.append(self.get_attributeoption_stat('Project Type', 'project-type', 'system_project_types', 'project-type', limit))
+
+        # Governance
+        if stats_type is None or stats_type == "governance":
+            limit = None if stats_type == "governance" else settings.DBDB_LEADERBOARD_NUM_ENTRIES
+            stats.append(self.get_attributeoption_stat('Governance', 'governance', 'system_governance', 'governance', limit))
+
+        # Tags
+        if stats_type is None or stats_type == "tag":
+            limit = None if stats_type == "tag" else settings.DBDB_LEADERBOARD_NUM_ENTRIES
+            stats.append(self.get_attributeoption_stat('Tags', 'tag', 'system_tags', 'tag', limit))
+
+        # Logo Mascot Category
+        if stats_type is None or stats_type == "mascot":
+            limit = None if stats_type == "mascot" else settings.DBDB_LEADERBOARD_NUM_ENTRIES
+            stats.append(self.get_mascot_stat('Logo Mascot', 'mascot', limit))
 
         # Developer Organizations
         if stats_type is None or stats_type == "developer":
-            limit = -1 if stats_type == "developer" else settings.DBDB_LEADERBOARD_NUM_ENTRIES
+            limit = None if stats_type == "developer" else settings.DBDB_LEADERBOARD_NUM_ENTRIES
             stats.append(self.get_org_stat(
                 'Developers',
                 'developed_systems',
@@ -277,7 +308,7 @@ class StatsView(MetadataMixin, View):
 
         # Acquisition Organizations
         if stats_type is None or stats_type == "acquired-by":
-            limit = -1 if stats_type == "acquired-by" else settings.DBDB_LEADERBOARD_NUM_ENTRIES
+            limit = None if stats_type == "acquired-by" else settings.DBDB_LEADERBOARD_NUM_ENTRIES
             stats.append(self.get_org_stat(
                 'Acquisitions',
                 'acquisitions',
