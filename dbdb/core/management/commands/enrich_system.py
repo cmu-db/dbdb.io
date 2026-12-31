@@ -36,6 +36,14 @@ With --start-year-from-git, a missing start_year is taken from the year of the
 first commit in the system's sourcerepo_url (any git host), reusing the clone in
 DBDB_SOURCEREPO_DIRECTORY, and the repo URL is added as its citation. The LLM
 is only asked for start_year if that fails.
+
+With --per-feature, a system that has a docs_url is enriched from its
+documentation: the LLM extracts the table of contents from the links on that
+page (stored as CitationUrls), then for each missing Feature picks the page that
+covers it best. Only the text of that page is given to the LLM for the feature,
+and it becomes the feature's citation. A feature without a usable page is
+enriched from the README and --include-urls pages instead. --debug shows which
+page each feature was given.
 """
 import logging
 import re
@@ -59,9 +67,16 @@ from dbdb.core.models import (
     Feature, FeatureOption,
     System, SystemFeature, SystemVersion, AttributeOption,
 )
-from dbdb.core.utils.citations import crawl_citation_url, normalize_url, process_citation_url
-from dbdb.core.utils.enrichment import BaseEnricher, build_system_enrichment_tool, build_url_extraction_tool
+from dbdb.core.utils.citations import (
+    crawl_citation, crawl_citation_url, get_citation_links, get_citation_main_text,
+    normalize_url, process_citation_url,
+)
+from dbdb.core.utils.enrichment import (
+    BaseEnricher, DOCS_CONTENTS_TOOL, DOCS_PAGE_SELECTION_TOOL,
+    build_system_enrichment_tool, build_url_extraction_tool,
+)
 from dbdb.core.utils.enrichment.schema import feature_key
+from dbdb.core.utils.log import TRACE
 from dbdb.core.utils.repositories import GitHubCollector
 from dbdb.core.utils.repository import get_repo_start_year
 from dbdb.core.utils.versions import clone_system_version, finalize_new_version
@@ -207,6 +222,28 @@ def _feature_citations(enrichment: dict, features: list[Feature]) -> list[dict]:
     return entries
 
 
+def _parse_number(value) -> int:
+    """The number of a link or page in the LLM's answer, or 0 (none) if it is not one."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _store_docs_page(url: str, title: str) -> CitationUrl | None:
+    """The CitationUrl of a documentation page, created (but not fetched) if new. None if unusable."""
+    # A URL is stored with or without a trailing slash, depending on the site's redirects
+    citation = CitationUrl.objects.filter(url__in=(url, url + '/')).first()
+    if citation is None:
+        if len(url) > CitationUrl._meta.get_field('url').max_length:
+            return None
+        max_title = CitationUrl._meta.get_field('last_title').max_length
+        return CitationUrl.objects.create(url=url, last_title=title[:max_title] or None)
+    if citation.status in (CitationUrl.Status.DEAD, CitationUrl.Status.SPAM, CitationUrl.Status.IGNORE):
+        return None
+    return citation
+
+
 def _get_missing_features(version: SystemVersion) -> list[Feature]:
     """Return Features that have no options set on *version*."""
     existing_feature_ids = set(
@@ -229,7 +266,8 @@ class Command(EnricherBaseCommand):
     def add_arguments(self, parser: ArgumentParser):
         super().add_arguments(parser)
         parser.add_argument('--per-feature', action='store_true',
-                            help='One LLM call per missing Feature (slower, more targeted)')
+                            help='One LLM call per missing Feature (slower, more targeted), using the page of '
+                                 "the system's docs_url that covers the Feature best")
         parser.add_argument('--missing', metavar='FIELD_OR_FEATURE', default=None,
                             help=f'Process every system whose current version is missing FIELD_OR_FEATURE. '
                                  f'Pass a regular field name ({", ".join(ALL_FIELDS)}) or a Feature slug '
@@ -739,6 +777,7 @@ class Command(EnricherBaseCommand):
         model_override: str | None = options['model']
         per_feature: bool = options['per_feature']
         enrichment: dict = {}
+        feature_pages: dict[str, CitationUrl] = {}  # feature key -> documentation page it was filled from
 
         # --- 3. Crawl existing URLs (opt-in via --include-urls) ---
         crawled_pages: dict[str, str] = {}
@@ -795,7 +834,7 @@ class Command(EnricherBaseCommand):
                                                   fields=missing_fields + (['features'] if missing_features else []),
                                                   features=missing_features, attributes=attributes,
                                                   crawled_pages=crawled_pages, revise_fields=revise_fields)
-            LOG.debug(prompt)
+            LOG.log(TRACE, prompt)
             # sys.exit(1)
             try:
                 tool = build_system_enrichment_tool(missing_fields, missing_features, attributes)
@@ -816,18 +855,44 @@ class Command(EnricherBaseCommand):
                     raise CommandError(f"LLM call failed: {e}")
 
             enrichment.setdefault('citations', [])
+            docs_pages = self._get_docs_contents(system, current, enricher, options) if missing_features else []
+            page_texts: dict[int, tuple[CitationUrl, str]] = {}
+            mapping: list[str] = []
             for feature in missing_features:
+                page, page_text = None, ''
+                if docs_pages:
+                    page, page_text, reason = self._select_docs_page(
+                        system, feature, enricher, docs_pages, page_texts, options)
+                else:
+                    reason = 'no documentation pages'
+                mapping.append(f"{feature.slug} -> " + (
+                    f"{page.url} ({page.last_title or 'no title'})" if page else f"fallback ({reason})"))
+                LOG.debug("Docs page: %s", mapping[-1])
+
                 self.stdout.write(f"  Calling LLM for feature: {feature.label}")
-                prompt = enricher.build_feature_prompt(system, feature, crawled_pages)
+                if page:
+                    prompt = enricher.build_feature_prompt(system, feature, {page.url: page_text},
+                                                           max_chars=settings.DBDB_ENRICHMENT_DOCS_CHARS)
+                else:
+                    prompt = enricher.build_feature_prompt(system, feature, crawled_pages)
                 try:
                     feature_tool = build_system_enrichment_tool([], [feature], [])
                     result = enricher.call_llm(prompt, feature_tool, model_override, dry_run=dry_run)
                     key = feature_key(feature)
+                    if page:
+                        # The page is the only citation, not the URLs the LLM suggests
+                        option_slugs, description, _ = _feature_selection(result.get(key))
+                        if option_slugs:
+                            enrichment[key] = {'options': option_slugs, 'description': description}
+                            feature_pages[key] = page
+                        continue
                     if key in result:
                         enrichment[key] = result[key]
                     enrichment['citations'].extend(result.get('citations', []))
                 except Exception as e:
                     LOG.warning(f"LLM call failed for feature {feature.slug}: {e}")
+            if mapping:
+                LOG.debug("Docs pages used for %s:\n%s", system.name, '\n'.join(f"  {m}" for m in mapping))
 
         # --- 6. Validate citations ---
         self.stdout.write("Validating citations...")
@@ -846,4 +911,99 @@ class Command(EnricherBaseCommand):
         valid_citations = {url: val for url, val in valid_citations.items() if url not in known_urls}
         if len(valid_citations) < before:
             self.stdout.write(f"  Excluded {before - len(valid_citations)} known system URL(s) from citations")
+
+        # Added last because a feature's page is always cited, even if it is the docs_url itself
+        for key, page in feature_pages.items():
+            valid_citations.setdefault(page.url, (page, []))[1].append(key)
         return enrichment, valid_citations
+
+    def _get_docs_contents(self, system: System, current: SystemVersion, enricher: BaseEnricher,
+                           options: dict) -> list[tuple[CitationUrl, str]]:
+        """The (page, title) table of contents of the system's docs_url, extracted by the LLM
+        from the links on that page. Empty if there is no docs_url or it cannot be used."""
+        docs: CitationUrl | None = current.docs_url
+        if docs is None:
+            LOG.debug("%s has no docs_url", system.name)
+            return []
+
+        self.stdout.write(f"Extracting documentation contents from {docs.url}...")
+        docs_id = docs.pk
+        try:
+            docs, content = crawl_citation(
+                docs, system=system, skip_spamcheck=options['skip_spamcheck'],
+                recrawl_cutoff=timezone.now() - timedelta(days=options['recrawl_after']),
+            )
+            if docs.pk != docs_id:
+                # Merged into another CitationUrl: the old one no longer exists, so
+                # it must not be copied from *current* to the new version
+                for field in URL_FK_FIELDS:
+                    if getattr(current, f'{field}_id') == docs_id:
+                        setattr(current, field, docs)
+            links = get_citation_links(docs, content) if content else []
+            if not links:
+                self.stdout.write(f"  No links found on {docs.url}")
+                return []
+            prompt = enricher.build_docs_contents_prompt(system, docs.url, links)
+            result = enricher.call_llm(prompt, DOCS_CONTENTS_TOOL, options['model'], dry_run=options['dry_run'])
+        except Exception as e:
+            LOG.warning(f"Could not get the documentation contents from {docs.url}: {e}")
+            return []
+        if options['dry_run']:
+            return []
+
+        pages: dict[int, tuple[CitationUrl, str]] = {}
+        entries = [e for e in (result.get('pages') or []) if isinstance(e, dict)]
+        for entry in entries:
+            if len(pages) >= settings.DBDB_ENRICHMENT_DOCS_MAX_PAGES:
+                break
+            number = _parse_number(entry.get('link'))
+            if not 1 <= number <= len(links):
+                LOG.debug("Dropping documentation page with unknown link number %r", entry.get('link'))
+                continue
+            url, link_text = links[number - 1]
+            title = str(entry.get('title') or link_text).strip()
+            citation = _store_docs_page(url, title)
+            if citation is None:
+                LOG.debug("Dropping unusable documentation page %s", url)
+                continue
+            pages.setdefault(citation.pk, (citation, title))
+        LOG.debug("Documentation links of %s: %d collected, %d selected by the LLM, %d kept, %d dropped",
+                  system.name, len(links), len(entries), len(pages), len(entries) - len(pages))
+        self.stdout.write(f"  Found {len(pages)} documentation page(s)")
+        return list(pages.values())
+
+    def _select_docs_page(self, system: System, feature: Feature, enricher: BaseEnricher,
+                          docs_pages: list[tuple[CitationUrl, str]],
+                          page_texts: dict[int, tuple[CitationUrl, str]],
+                          options: dict) -> tuple[CitationUrl | None, str, str]:
+        """Let the LLM pick the page of *docs_pages* for *feature* and fetch it.
+
+        Returns (page, text, ''), or (None, '', reason) if there is no usable page.
+        *page_texts* keeps the pages fetched so far, by their number."""
+        try:
+            prompt = enricher.build_docs_selection_prompt(system, feature, [(c.url, t) for c, t in docs_pages])
+            result = enricher.call_llm(prompt, DOCS_PAGE_SELECTION_TOOL, options['model'])
+        except Exception as e:
+            LOG.warning(f"Could not select a documentation page for feature {feature.slug}: {e}")
+            return None, '', 'page selection failed'
+
+        number = _parse_number(result.get('page'))
+        if not 1 <= number <= len(docs_pages):
+            return None, '', 'no page selected'
+
+        if number not in page_texts:
+            citation, text = docs_pages[number - 1][0], ''
+            try:
+                citation, content = crawl_citation(
+                    citation, system=system, skip_spamcheck=options['skip_spamcheck'],
+                    recrawl_cutoff=timezone.now() - timedelta(days=options['recrawl_after']),
+                )
+                if content:
+                    text = get_citation_main_text(citation, content, settings.DBDB_ENRICHMENT_DOCS_CHARS)
+            except Exception as e:
+                LOG.warning(f"Could not fetch documentation page {citation.url}: {e}")
+            page_texts[number] = (citation, text)
+        citation, text = page_texts[number]
+        if not text:
+            return None, '', f"could not read {citation.url}"
+        return citation, text, ''

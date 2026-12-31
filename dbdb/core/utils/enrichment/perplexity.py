@@ -4,6 +4,8 @@ import logging
 
 from django.conf import settings
 
+from dbdb.core.utils.log import TRACE
+
 from .base import BaseEnricher
 from .schema import get_system_prompt
 
@@ -31,7 +33,7 @@ class PerplexityEnricher(BaseEnricher):
             f"{schema_str}\n\n"
             f"{user_prompt}"
         )
-        LOG.debug("Prompt:\n%s", prompt)
+        LOG.log(TRACE, "Prompt:\n%s", prompt)
         if dry_run:
             print(f"=== DRY RUN — Perplexity model={model} ===")
             print(f"[PROMPT]\n{prompt}")

@@ -170,7 +170,10 @@ class BaseEnricher(ABC):
         system: System,
         feature: Feature,
         crawled_pages: dict[str, str],
+        max_chars: int | None = None,
     ) -> str:
+        """*max_chars* limits the text of each page (default: DBDB_ENRICHMENT_CRAWLED_CHARS)."""
+        max_chars = max_chars or settings.DBDB_ENRICHMENT_CRAWLED_CHARS
         opts = [f"{o.slug}={o.value!r}" for o in feature.options.all()]
         parts = [
             f"# System: {system.name}\n",
@@ -180,13 +183,40 @@ class BaseEnricher(ABC):
         if crawled_pages:
             parts.append("## Crawled Pages\n")
             for url, text in crawled_pages.items():
-                parts.append(f"### {url}\n{text[:settings.DBDB_ENRICHMENT_CRAWLED_CHARS]}\n")
+                parts.append(f"### {url}\n{text[:max_chars]}\n")
         parts.append(_FEATURE_RULES)
         parts.append(
             f"\nUse the save_enrichment tool. Only fill the {feature_key(feature)!r} key, "
             "and use only neutral, factual language."
         )
         return "".join(parts)
+
+    def build_docs_contents_prompt(self, system: System, docs_url: str, links: list[tuple[str, str]]) -> str:
+        """Ask which of *links*, the (url, text) links on the page at *docs_url*, are documentation pages."""
+        lines = ''.join(f"{i}. {text or '(no text)'} | {url}\n" for i, (url, text) in enumerate(links, 1))
+        return (
+            f"# System: {system.name}\n\n"
+            f"## Links on {docs_url}\n{lines}\n"
+            "Use the save_docs_contents tool to return the links that are pages of this system's "
+            "technical documentation, each with a short descriptive title. Leave out marketing, blog, "
+            "download, community, legal, and login pages, translations, and documentation of older versions. "
+            f"Return at most {settings.DBDB_ENRICHMENT_DOCS_MAX_PAGES} pages, preferring those about the "
+            "system's architecture, storage, indexes, query processing, transactions, and reliability."
+        )
+
+    def build_docs_selection_prompt(self, system: System, feature: Feature, pages: list[tuple[str, str]]) -> str:
+        """Ask which of *pages*, the (url, title) documentation pages, best covers *feature*."""
+        opts = ', '.join(o.value for o in feature.options.all())
+        lines = ''.join(f"{i}. {title} | {url}\n" for i, (url, title) in enumerate(pages, 1))
+        return (
+            f"# System: {system.name}\n\n"
+            f"## Feature: {feature.label}\n"
+            + (f"{feature.description}\n" if feature.description else '')
+            + f"Options: {opts}\n\n"
+            f"## Documentation Pages\n{lines}\n"
+            "Use the select_docs_page tool to return the number of the one page most likely to explain "
+            "which of these options the system uses and how. Return 0 if no page is likely to cover it."
+        )
 
     def build_org_prompt(
         self,
@@ -308,7 +338,9 @@ class BaseEnricher(ABC):
                     continue
 
             if citation_obj.status == CitationUrl.Status.VALID:
-                valid[norm_url] = (citation_obj, fields)
+                # Several features may cite the same page
+                known = valid.setdefault(norm_url, (citation_obj, []))[1]
+                known.extend(f for f in fields if f not in known)
             else:
                 LOG.debug(f"Dropping citation {norm_url}: status={citation_obj.status}")
 

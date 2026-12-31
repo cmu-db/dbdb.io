@@ -5,6 +5,8 @@ import logging
 import ollama
 from django.conf import settings
 
+from dbdb.core.utils.log import TRACE
+
 from .base import BaseEnricher
 from .schema import get_system_prompt
 
@@ -30,8 +32,7 @@ class OllamaEnricher(BaseEnricher):
             f"{schema_str}\n\n"
             f"{user_prompt}"
         )
-        LOG.debug("*" * 100)
-        LOG.debug("Ollama prompt:\n%s", prompt)
+        LOG.log(TRACE, "Ollama prompt:\n%s", prompt)
         if dry_run:
             print(f"=== DRY RUN — Ollama model={model} ===")
             print(f"[PROMPT]\n{prompt}")

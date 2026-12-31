@@ -3,6 +3,8 @@ import time
 
 from django.core.management.base import BaseCommand
 
+from dbdb.core.utils.log import TRACE
+
 LOG = logging.getLogger(__name__)
 
 # --fields value of an EnricherBaseCommand that requests every field
@@ -16,18 +18,23 @@ class DbdbBaseCommand(BaseCommand):
     Adds a --debug flag that, when set, switches the 'dbdb' root logger to
     DEBUG level before handle() runs.  Every LOG.debug() call in every
     dbdb.* module then emits automatically — no per-command wiring needed.
+
+    Repeating the flag (--debug --debug) switches it to TRACE, which also
+    shows full LLM prompts and page contents (LOG.log(TRACE, ...)).
     """
 
     def add_arguments(self, parser):
         super().add_arguments(parser)
         parser.add_argument(
-            '--debug', action='store_true',
-            help='Enable DEBUG-level logging for all dbdb modules',
+            '--debug', action='count', default=0,
+            help='Enable DEBUG-level logging for all dbdb modules. Repeat it '
+                 '(--debug --debug) to also show full LLM prompts and page contents',
         )
 
     def execute(self, *args, **options):
         if options.get('debug'):
-            logging.getLogger('dbdb').setLevel(logging.DEBUG)
+            level = TRACE if options['debug'] > 1 else logging.DEBUG
+            logging.getLogger('dbdb').setLevel(level)
             LOG.debug("Debug logging enabled")
         return super().execute(*args, **options)
 

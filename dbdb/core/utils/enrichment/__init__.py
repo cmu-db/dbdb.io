@@ -15,6 +15,8 @@ from .schema import (
     build_org_enrichment_tool,
     build_url_extraction_tool,
     DOC_ENRICHMENT_TOOL,
+    DOCS_CONTENTS_TOOL,
+    DOCS_PAGE_SELECTION_TOOL,
 )
 
 __all__ = [
@@ -28,6 +30,8 @@ __all__ = [
     "build_org_enrichment_tool",
     "build_url_extraction_tool",
     "DOC_ENRICHMENT_TOOL",
+    "DOCS_CONTENTS_TOOL",
+    "DOCS_PAGE_SELECTION_TOOL",
     "validate_citations",
     "build_full_prompt",
     "build_feature_prompt",

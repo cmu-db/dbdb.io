@@ -4,6 +4,8 @@ import logging
 import anthropic
 from django.conf import settings
 
+from dbdb.core.utils.log import TRACE
+
 from .base import BaseEnricher
 from .schema import get_system_prompt
 
@@ -23,7 +25,7 @@ class ClaudeEnricher(BaseEnricher):
         self._last_model = model
         tool_name = tool_schema["name"]
         LOG.debug(f"Calling Anthropic model={model} tool={tool_name}")
-        LOG.debug("Prompt:\n%s", user_prompt)
+        LOG.log(TRACE, "Prompt:\n%s", user_prompt)
         if dry_run:
             print(f"=== DRY RUN — Anthropic model={model} tool={tool_name} ===")
             print(f"[SYSTEM]\n{get_system_prompt(tool_name, name=self._name, organization=self._organization)}\n")

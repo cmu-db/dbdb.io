@@ -33,6 +33,16 @@ _SYSTEM_PROMPTS: dict[str, str] = {
         + " Your task is to write documentation for a database feature or attribute "
         "based on the page content provided and your training knowledge."
     ),
+    "save_docs_contents": (
+        "You are an expert database researcher. Your task is to extract the table of contents "
+        "of the documentation of {db_desc} from the links found on its documentation page. "
+        "Only use the numbered links provided."
+    ),
+    "select_docs_page": (
+        "You are an expert database researcher. Your task is to choose the documentation page "
+        "of {db_desc} that is most likely to explain a given feature. "
+        "Only choose from the numbered pages provided."
+    ),
 }
 
 
@@ -383,6 +393,50 @@ def build_url_extraction_tool(
         "input_schema": {"type": "object", "properties": props},
     }
 
+
+# ---------------------------------------------------------------------------
+# Documentation page selection schemas (enrich_system --per-feature)
+# ---------------------------------------------------------------------------
+
+# Links and pages are identified by number so that the LLM cannot invent URLs
+# and its answer stays short.
+DOCS_CONTENTS_TOOL = {
+    "name": "save_docs_contents",
+    "description": "Save the table of contents of a database system's documentation.",
+    "input_schema": {
+        "type": "object",
+        "required": ["pages"],
+        "properties": {
+            "pages": {
+                "type": "array",
+                "description": "The links that are documentation pages, most useful first.",
+                "items": {
+                    "type": "object",
+                    "required": ["link", "title"],
+                    "properties": {
+                        "link": {"type": "integer", "description": "Number of the link."},
+                        "title": {"type": "string", "description": "Title of the page."},
+                    },
+                },
+            },
+        },
+    },
+}
+
+DOCS_PAGE_SELECTION_TOOL = {
+    "name": "select_docs_page",
+    "description": "Select the documentation page that best covers a feature.",
+    "input_schema": {
+        "type": "object",
+        "required": ["page"],
+        "properties": {
+            "page": {
+                "type": "integer",
+                "description": "Number of the best page, or 0 if none is likely to cover the feature.",
+            },
+        },
+    },
+}
 
 # ---------------------------------------------------------------------------
 # Documentation enrichment schema (Feature / Attribute descriptions)
