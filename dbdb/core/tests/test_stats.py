@@ -70,3 +70,22 @@ class StatsAttributeLeaderboardsTestCase(TestCase):
             self.assertEqual([s.label for s in stats], [label])
             # The full listing keeps every entry (none dropped by the slice)
             self.assertEqual(len(stats[0].items), stats[0].count)
+
+
+# ==============================================
+# StatsDetailedUrlTestCase
+# ==============================================
+class StatsDetailedUrlTestCase(TestCase):
+    """Detailed leaderboard URLs accept hyphenated stats types."""
+
+    fixtures = ['adminuser.json', 'core_features.json', 'core_attributes.json', 'core_system.json']
+
+    def test_hyphenated_types(self):
+        for stats_type, label in (('data-model', 'Data Model'),
+                                  ('query-interface', 'Query Interface'),
+                                  ('acquired-by', 'Acquisitions')):
+            url = reverse('stats_detailed', args=[stats_type])
+            self.assertEqual(url, f'/stats/{stats_type}')
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual([s.label for s in response.context['stats']], [label])

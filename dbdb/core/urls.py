@@ -30,7 +30,7 @@ urlpatterns = [
     path('recent', views.RecentChangesView.as_view(), name='recent'),
 
     re_path(r'^stats[/]?$', views.StatsView.as_view(), name='stats'),
-    re_path(r'^stats(?:/(?P<stats_type>[\w]+))$', views.StatsView.as_view(), name='stats_detailed'),
+    re_path(r'^stats(?:/(?P<stats_type>[\w-]+))$', views.StatsView.as_view(), name='stats_detailed'),
 
     path('fields', views.EmptyFieldsView.as_view(), name='empty_fields'),
 
