@@ -80,9 +80,11 @@ class HomeView(MetadataMixin, View):
         now = timezone.now()
 
         # get top systems by current SystemVersion creation date
+        # Skip systems without a current version: their sv_created is NULL, which PostgreSQL sorts first.
         most_recent = list(
             System.objects
             .annotate(sv_created=Max('versions__created', filter=Q(versions__is_current=True)))
+            .filter(sv_created__isnull=False)
             .order_by('-sv_created')[:settings.DBDB_HOME_LISTINGS_NUM_ENTRIES]
         )
         _attach_data_models(most_recent)
