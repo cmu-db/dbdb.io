@@ -1,6 +1,7 @@
 {% extends 'base.html' %}
 {% load humanize %}
 {% load logos %}
+{% load markdown_tags %}
 {% load static %}
 {% load thumbnail %}
 {% load savedsearch_tags %}
@@ -96,7 +97,7 @@
                     {% endif %}
                 </div>
             </div>
-            <p>{{ spotlight_version.description|truncatechars:200 }}</p>
+            <p>{{ spotlight_version.description|strip_markdown|truncatechars:200 }}</p>
             <span class="sp-meta">
                 {% if spotlight_version.start_year %}
                 <span class="index-chip">Since {{ spotlight_version.start_year }}</span>
