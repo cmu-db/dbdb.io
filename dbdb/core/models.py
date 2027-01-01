@@ -16,6 +16,7 @@ from django.db.models.signals import post_delete, pre_delete, pre_save
 LOG = logging.getLogger(__name__)
 from django.dispatch import receiver
 from django.urls import reverse
+from django.utils import timezone
 from django_countries.fields import CountryField
 
 # third-party imports
@@ -379,6 +380,14 @@ class SystemSuggestion(models.Model):
 
     class Meta:
         ordering = ('-created',)
+
+    def save(self, *args, **kwargs):
+        # Completing a suggestion approves it; an existing timestamp is kept
+        if self.completed and self.approved_at is None:
+            self.approved_at = timezone.now()
+            if kwargs.get('update_fields') is not None:
+                kwargs['update_fields'] = {*kwargs['update_fields'], 'approved_at'}
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return self.name

@@ -12,7 +12,9 @@ from django.contrib.flatpages.admin import FlatPageAdmin
 from django.contrib.flatpages.models import FlatPage
 from django.contrib.postgres.forms import SimpleArrayField
 from django.db.models import Count
+from django.db.models.functions import Coalesce
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 
 # local imports
@@ -625,7 +627,8 @@ class SystemSuggestionAdmin(admin.ModelAdmin):
 
     @admin.action(description='Mark as completed', permissions=['change'])
     def mark_completed(self, request, queryset):
-        updated = queryset.update(completed=True)
+        # update() bypasses SystemSuggestion.save(), which sets approved_at
+        updated = queryset.update(completed=True, approved_at=Coalesce('approved_at', timezone.now()))
         self.message_user(request, f"Marked {updated} suggestion(s) as completed.")
 
     @admin.display(description='Action')
