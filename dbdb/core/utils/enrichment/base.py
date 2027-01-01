@@ -37,6 +37,17 @@ _TEXT_FIELD_RULES = (
     "or popular, or anything else that is only true at the time of writing.\n"
 )
 
+# Formatting of all text that the site renders as Markdown
+_FORMATTING_RULES = (
+    "## Formatting rules for text\n"
+    "These rules apply to every description and to the history:\n"
+    "- Explain in prose. Do not include source code examples or snippets in any language "
+    "(e.g. Python code, complete SQL statements, shell commands, or configuration files), "
+    "and do not use Markdown code blocks.\n"
+    "- Wrap each SQL keyword, command, or clause that you mention in Markdown backticks "
+    "(e.g. `SELECT`, `CREATE INDEX`, `FOREIGN KEY`). Do not wrap ordinary words or the name SQL itself.\n"
+)
+
 # How to revise existing text instead of writing it from scratch
 _REVISION_RULES = (
     "## How to revise existing text\n"
@@ -147,6 +158,8 @@ class BaseEnricher(ABC):
             parts.append(f"## Fields to Revise\n{', '.join(revise)}\n")
         if any(f in _REVISABLE_FIELDS for f in active_fields):
             parts.append(_TEXT_FIELD_RULES)
+        if features or any(f in _REVISABLE_FIELDS for f in active_fields):
+            parts.append(_FORMATTING_RULES)
         if revise:
             parts.append(_REVISION_RULES)
 
@@ -196,6 +209,7 @@ class BaseEnricher(ABC):
                 parts.append(f"### {url}\n{text[:max_chars]}\n")
         parts.append(_FEATURE_RULES)
         parts.append("Base your answer only on the page above.\n" if docs_page else _FEATURE_CITATION_RULES)
+        parts.append(_FORMATTING_RULES)
         parts.append(
             f"\nUse the save_enrichment tool. Only fill the {feature_key(feature)!r} key, "
             "and use only neutral, factual language."

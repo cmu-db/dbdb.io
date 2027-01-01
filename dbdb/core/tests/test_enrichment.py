@@ -798,6 +798,7 @@ class EnrichSystemReviseTextTestCase(TestCase):
         prompt = enricher.prompts[0]
         self.assertIn('## Missing Fields to Fill\nhistory', prompt)
         self.assertIn('## Rules for description and history', prompt)
+        self.assertIn('## Formatting rules for text', prompt)
         self.assertNotIn('(to revise)', prompt)
         self.assertNotIn('## How to revise existing text', prompt)
 
@@ -834,6 +835,7 @@ class EnrichSystemFeatureDetailsTestCase(TestCase):
         enricher, sf = self._run({'options': options, 'description': 'Ghostface uses it.',
                                   'citations': [self.cite.url]})
         self.assertIn('## How to fill each feature', enricher.prompts[0])
+        self.assertIn('## Formatting rules for text', enricher.prompts[0])
         self.assertEqual(list(sf.options.all()), [self.option])
         self.assertEqual(sf.description, 'Ghostface uses it.')
         self.assertEqual(list(sf.citations.all()), [self.cite])
@@ -1057,6 +1059,7 @@ class EnrichSystemDocsPagesTestCase(TestCase):
         prompt, = enricher.prompts('save_enrichment')
         self.assertIn('Base your answer only on the page above', prompt)
         self.assertNotIn("'citations'", prompt)
+        self.assertIn('## Formatting rules for text', prompt)
         properties = enricher.schemas[-1]['properties']
         self.assertNotIn('citations', properties)
         self.assertNotIn('citations', next(iter(properties.values()))['properties'])

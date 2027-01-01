@@ -28,7 +28,7 @@ class OllamaEnricher(BaseEnricher):
         schema_str = json.dumps(tool_schema["input_schema"], indent=2)
         prompt = (
             f"{get_system_prompt(tool_schema['name'], name=self._name, organization=self._organization)}\n\n"
-            f"Return ONLY a valid JSON object matching this schema (no prose, no markdown):\n"
+            f"Return ONLY a valid JSON object matching this schema, with no text or code fences around it:\n"
             f"{schema_str}\n\n"
             f"{user_prompt}"
         )
