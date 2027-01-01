@@ -280,10 +280,10 @@ class StatsView(MetadataMixin, View):
             limit = None if stats_type == "project_type" else settings.DBDB_LEADERBOARD_NUM_ENTRIES
             stats.append(self.get_attributeoption_stat('Project Type', 'project-type', 'system_project_types', 'project-type', limit))
 
-        # Governance
-        if stats_type is None or stats_type == "governance":
-            limit = None if stats_type == "governance" else settings.DBDB_LEADERBOARD_NUM_ENTRIES
-            stats.append(self.get_attributeoption_stat('Governance', 'governance', 'system_governance', 'governance', limit))
+        # Coding Agent
+        if stats_type is None or stats_type == "agent":
+            limit = None if stats_type == "agent" else settings.DBDB_LEADERBOARD_NUM_ENTRIES
+            stats.append(self.get_attributeoption_stat('Coding Agent', 'agent', 'system_coding_agents__system_version', 'agent', limit))
 
         # Tags
         if stats_type is None or stats_type == "tag":

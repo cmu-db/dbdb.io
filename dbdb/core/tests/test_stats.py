@@ -2,7 +2,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 
-from dbdb.core.models import AttributeOption, Logo, System, SystemVersion
+from dbdb.core.models import Attribute, AttributeOption, Logo, System, SystemVersion, SystemVersionCodingAgent
 from dbdb.core.utils.logos import MASCOT_ATTRIBUTE_SLUG
 
 
@@ -14,14 +14,15 @@ def _option(attr_slug, slug):
 # StatsAttributeLeaderboardsTestCase
 # ==============================================
 class StatsAttributeLeaderboardsTestCase(TestCase):
-    """Leaderboards for Tags, Governance, and Logo Mascot category."""
+    """Leaderboards for Tags, Coding Agent, and Logo Mascot category."""
 
     fixtures = ['adminuser.json', 'core_features.json', 'core_attributes.json', 'core_system.json']
 
     def setUp(self):
         admin = get_user_model().objects.get(username='admin')
         self.tags = list(AttributeOption.objects.filter(attribute__slug='tag').order_by('slug')[:2])
-        self.governance = AttributeOption.objects.filter(attribute__slug='governance').order_by('slug').first()
+        attribute, _ = Attribute.objects.get_or_create(slug='agent', defaults={'name': 'Coding Agent', 'sv_field': 'coding_agents'})
+        self.agent, _ = AttributeOption.objects.get_or_create(attribute=attribute, slug='claude', defaults={'name': 'Claude'})
         self.bird = _option(MASCOT_ATTRIBUTE_SLUG, 'bird')
         self.letter = _option(MASCOT_ATTRIBUTE_SLUG, 'letter')
         for i, (name, tags, mascot) in enumerate((('RZA DB', self.tags, self.bird),
@@ -30,11 +31,12 @@ class StatsAttributeLeaderboardsTestCase(TestCase):
             logo = Logo.objects.create(hash=f'{i:064x}', mascot_category=mascot)
             system = System.objects.create(name=name, slug=name.lower().replace(' ', '-'))
             # A non-current version must not count
-            SystemVersion.objects.create(system=system, logo=logo, is_current=False, approved=True, creator=admin)
+            old = SystemVersion.objects.create(system=system, logo=logo, is_current=False, approved=True, creator=admin)
+            SystemVersionCodingAgent.objects.create(system_version=old, agent=self.agent)
             sv = SystemVersion.objects.create(system=system, logo=logo, is_current=True, approved=True, creator=admin)
             sv.tags.set(tags)
             if tags:
-                sv.governance.set([self.governance])
+                SystemVersionCodingAgent.objects.create(system_version=sv, agent=self.agent)
 
     def _stat(self, response, label):
         return next(s for s in response.context['stats'] if s.label == label)
@@ -49,9 +51,10 @@ class StatsAttributeLeaderboardsTestCase(TestCase):
         self.assertEqual(counts[self.tags[1].slug], 1)
         self.assertEqual(tags.search_field, 'tag')
 
-        governance = self._stat(response, 'Governance')
-        self.assertEqual({i.slug: i.value for i in governance.items}[self.governance.slug], 2)
-        self.assertEqual(governance.search_field, 'governance')
+        agents = self._stat(response, 'Coding Agent')
+        self.assertEqual({i.slug: i.value for i in agents.items}, {'claude': 2})
+        self.assertContains(response, 'href="/browse?agent=claude"')
+        self.assertNotIn('Governance', [s.label for s in response.context['stats']])
 
         mascot = self._stat(response, 'Logo Mascot')
         self.assertEqual([(i.slug, i.value) for i in mascot.items][:2], [('bird', 2), ('letter', 1)])
@@ -63,7 +66,7 @@ class StatsAttributeLeaderboardsTestCase(TestCase):
             self.assertContains(response, f'<i class="{self.bird.icon}"></i>')
 
     def test_detailed_pages(self):
-        for stats_type, label in (('tag', 'Tags'), ('governance', 'Governance'), ('mascot', 'Logo Mascot')):
+        for stats_type, label in (('tag', 'Tags'), ('agent', 'Coding Agent'), ('mascot', 'Logo Mascot')):
             response = self.client.get(reverse('stats_detailed', args=[stats_type]))
             self.assertEqual(response.status_code, 200)
             stats = response.context['stats']
