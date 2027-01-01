@@ -59,12 +59,14 @@ gtag('config', 'UA-4067813-21');
 {% endif %}
 
 <script type="text/javascript">
+    // Same result as Django's slugify()
     function convertToSlug(text) {
         return text
+            .normalize("NFKD").replace(/[^\x00-\x7F]/g, "")
             .toLowerCase()
-            .normalize("NFD").replace(/[̀-ͯ]/g, "")
-            .replace(/[^\w -]+/g,'')
-            .replace(/ +/g,'-');
+            .replace(/[^\w\s-]/g, "")
+            .replace(/[-\s]+/g, "-")
+            .replace(/^[-_]+|[-_]+$/g, "");
     }
 </script>
 
