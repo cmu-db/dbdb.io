@@ -375,6 +375,7 @@ class SystemSuggestion(models.Model):
         'System', models.SET_NULL,
         null=True, blank=True,
         related_name='suggestions')
+    completed = models.BooleanField(default=False)
 
     class Meta:
         ordering = ('-created',)
