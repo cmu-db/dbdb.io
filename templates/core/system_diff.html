@@ -295,16 +295,35 @@
 </div>
 <script>
 (function () {
+    // Site-wide preference: path=/ shares it between the comparison pages of all systems
+    const COOKIE = 'dbdb-diff-hide-unchanged';
     const btn = document.getElementById('diff-toggle-btn');
     let hidden = false;
-    btn.addEventListener('click', function () {
-        hidden = !hidden;
+
+    function readCookie() {
+        return document.cookie.split('; ').includes(COOKIE + '=1');
+    }
+
+    function apply(value) {
+        hidden = value;
         document.querySelectorAll('.diff-table .diff-unchanged').forEach(function (row) {
             row.classList.toggle('d-none', hidden);
         });
         btn.innerHTML = hidden
             ? '<i class="fa-solid fa-eye"></i> Show Unchanged'
             : '<i class="fa-solid fa-eye-slash"></i> Hide Unchanged';
+    }
+
+    btn.addEventListener('click', function () {
+        apply(!hidden);
+        document.cookie = COOKIE + '=' + (hidden ? '1' : '0') + '; path=/; max-age=31536000; SameSite=Lax'
+            + (location.protocol === 'https:' ? '; Secure' : '');
+    });
+
+    apply(readCookie());
+    // The Back button can restore this page as it was before the setting was changed elsewhere
+    window.addEventListener('pageshow', function (e) {
+        if (e.persisted) apply(readCookie());
     });
 }());
 </script>

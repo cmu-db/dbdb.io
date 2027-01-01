@@ -37,6 +37,17 @@ _TEXT_FIELD_RULES = (
     "or popular, or anything else that is only true at the time of writing.\n"
 )
 
+# Formatting of all text that the site renders as Markdown
+_FORMATTING_RULES = (
+    "## Formatting rules for text\n"
+    "These rules apply to every description and to the history:\n"
+    "- Explain in prose. Do not include source code examples or snippets in any language "
+    "(e.g. Python code, complete SQL statements, shell commands, or configuration files), "
+    "and do not use Markdown code blocks.\n"
+    "- Wrap each SQL keyword, command, or clause that you mention in Markdown backticks "
+    "(e.g. `SELECT`, `CREATE INDEX`, `FOREIGN KEY`). Do not wrap ordinary words or the name SQL itself.\n"
+)
+
 # How to revise existing text instead of writing it from scratch
 _REVISION_RULES = (
     "## How to revise existing text\n"
@@ -55,9 +66,17 @@ _REVISION_RULES = (
 _FEATURE_RULES = (
     "## How to fill each feature\n"
     "For each feature, set 'options' to the option slugs that apply to this system, "
-    "'description' to one to three sentences explaining how this system implements them, "
-    "and 'citations' to the URLs of pages that document them (preferably specific pages "
-    "of the official documentation). Skip a feature you are not confident about.\n"
+    "and 'description' to one to three sentences explaining how this system implements them.\n"
+    "First copy the sentence that states it into 'evidence', and set 'covered' to whether it does.\n"
+    "Leave out the feature's key entirely when the system does not have the feature, when the "
+    "sources do not cover it, or when you are not confident. Never write that something is not "
+    "documented or not mentioned. Missing documentation is not evidence: select an option such "
+    "as 'not-supported' only if a source explicitly states that the system does not support it.\n"
+)
+
+_FEATURE_CITATION_RULES = (
+    "Set 'citations' to the URLs of the specific pages that document the selected options, "
+    "not the system's homepage or the front page of its documentation.\n"
 )
 
 
@@ -139,6 +158,8 @@ class BaseEnricher(ABC):
             parts.append(f"## Fields to Revise\n{', '.join(revise)}\n")
         if any(f in _REVISABLE_FIELDS for f in active_fields):
             parts.append(_TEXT_FIELD_RULES)
+        if features or any(f in _REVISABLE_FIELDS for f in active_fields):
+            parts.append(_FORMATTING_RULES)
         if revise:
             parts.append(_REVISION_RULES)
 
@@ -155,7 +176,7 @@ class BaseEnricher(ABC):
                 parts.append(f"- {attr.sv_field} ({attr.name}): {', '.join(opts)}\n")
 
         if features:
-            parts.append(_FEATURE_RULES)
+            parts.append(_FEATURE_RULES + _FEATURE_CITATION_RULES)
 
         parts.append(
             "\nUse the save_enrichment tool to return your answer. "
@@ -170,7 +191,12 @@ class BaseEnricher(ABC):
         system: System,
         feature: Feature,
         crawled_pages: dict[str, str],
+        docs_page: bool = False,
     ) -> str:
+        """With *docs_page*, *crawled_pages* is the one documentation page chosen for the
+        feature: more of its text is given, the answer must be based on it, and no
+        citations are asked for because the page itself is the citation."""
+        max_chars = settings.DBDB_ENRICHMENT_DOCS_CHARS if docs_page else settings.DBDB_ENRICHMENT_CRAWLED_CHARS
         opts = [f"{o.slug}={o.value!r}" for o in feature.options.all()]
         parts = [
             f"# System: {system.name}\n",
@@ -180,13 +206,44 @@ class BaseEnricher(ABC):
         if crawled_pages:
             parts.append("## Crawled Pages\n")
             for url, text in crawled_pages.items():
-                parts.append(f"### {url}\n{text[:settings.DBDB_ENRICHMENT_CRAWLED_CHARS]}\n")
+                parts.append(f"### {url}\n{text[:max_chars]}\n")
         parts.append(_FEATURE_RULES)
+        parts.append("Base your answer only on the page above.\n" if docs_page else _FEATURE_CITATION_RULES)
+        parts.append(_FORMATTING_RULES)
         parts.append(
             f"\nUse the save_enrichment tool. Only fill the {feature_key(feature)!r} key, "
             "and use only neutral, factual language."
         )
         return "".join(parts)
+
+    def build_docs_contents_prompt(self, system: System, docs_url: str, links: list[tuple[str, str]]) -> str:
+        """Ask which of *links*, the (url, text) links on the page at *docs_url*, are documentation pages."""
+        lines = ''.join(f"{i}. {text or '(no text)'} | {url}\n" for i, (url, text) in enumerate(links, 1))
+        return (
+            f"# System: {system.name}\n\n"
+            f"## Links on {docs_url}\n{lines}\n"
+            "Use the save_docs_contents tool to return the links that are pages of this system's "
+            "technical documentation, each with a short descriptive title. Leave out marketing, blog, "
+            "download, community, legal, and login pages, translations, and documentation of older versions. "
+            f"Return at most {settings.DBDB_ENRICHMENT_DOCS_MAX_PAGES} pages, preferring those about the "
+            "system's architecture, storage, indexes, query processing, transactions, and reliability."
+        )
+
+    def build_docs_selection_prompt(self, system: System, feature: Feature, pages: list[tuple[str, str]]) -> str:
+        """Ask which of *pages*, the (url, title) documentation pages, best covers *feature*."""
+        opts = ', '.join(o.value for o in feature.options.all())
+        lines = ''.join(f"{i}. {title} | {url}\n" for i, (url, title) in enumerate(pages, 1))
+        return (
+            f"# System: {system.name}\n\n"
+            f"## Feature: {feature.label}\n"
+            + (f"{feature.description}\n" if feature.description else '')
+            + f"Options: {opts}\n\n"
+            f"## Documentation Pages\n{lines}\n"
+            "Use the select_docs_page tool to return the number of the one page most likely to explain "
+            "which of these options the system uses and how. Prefer reference and architecture pages. "
+            "Return 0 rather than a general page (e.g. an overview or a getting started guide) that is "
+            "unlikely to cover it."
+        )
 
     def build_org_prompt(
         self,
@@ -308,7 +365,9 @@ class BaseEnricher(ABC):
                     continue
 
             if citation_obj.status == CitationUrl.Status.VALID:
-                valid[norm_url] = (citation_obj, fields)
+                # Several features may cite the same page
+                known = valid.setdefault(norm_url, (citation_obj, []))[1]
+                known.extend(f for f in fields if f not in known)
             else:
                 LOG.debug(f"Dropping citation {norm_url}: status={citation_obj.status}")
 

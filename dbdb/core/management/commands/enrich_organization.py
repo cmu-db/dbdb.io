@@ -34,6 +34,7 @@ from django_countries.fields import CountryField
 from dbdb.core.management.base import ALL_FIELDS_WILDCARD, EnricherBaseCommand
 from dbdb.core.models import AttributeOption, CitationUrl, Organization, OrgType, SystemVersion
 from dbdb.core.utils.citations import crawl_citation_url, normalize_url, process_citation_url
+from dbdb.core.utils.log import TRACE
 from dbdb.core.utils.enrichment import BaseEnricher, build_org_enrichment_tool, build_url_extraction_tool
 
 LOG = logging.getLogger(__name__)
@@ -323,7 +324,7 @@ class Command(EnricherBaseCommand):
         # --- 4. Call LLM ---
         self.stdout.write("Calling LLM...")
         prompt = enricher.build_org_prompt(org, missing_fields, crawled_pages)
-        LOG.debug(prompt)
+        LOG.log(TRACE, prompt)
         tool = build_org_enrichment_tool(missing_fields)
         try:
             enrichment: dict = enricher.call_llm(prompt, tool, model_override, dry_run=dry_run)

@@ -6,6 +6,7 @@ from django.conf import settings
 from ollama import chat
 
 from dbdb.core.models import System
+from dbdb.core.utils.log import TRACE
 
 LOG = logging.getLogger(__name__)
 
@@ -120,7 +121,7 @@ def _run_prompt(system_prompt: str, user_prompt: str, model: str, temperature: f
         "temperature": temperature
     }
 
-    LOG.debug(f"model={model}\npayload={payload}")
+    LOG.log(TRACE, "model=%s\npayload=%s", model, payload)
     t0 = time.monotonic()
     resp = chat(model, messages=payload, options=options)
     elapsed = time.monotonic() - t0

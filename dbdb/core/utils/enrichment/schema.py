@@ -33,6 +33,16 @@ _SYSTEM_PROMPTS: dict[str, str] = {
         + " Your task is to write documentation for a database feature or attribute "
         "based on the page content provided and your training knowledge."
     ),
+    "save_docs_contents": (
+        "You are an expert database researcher. Your task is to extract the table of contents "
+        "of the documentation of {db_desc} from the links found on its documentation page. "
+        "Only use the numbered links provided."
+    ),
+    "select_docs_page": (
+        "You are an expert database researcher. Your task is to choose the documentation page "
+        "of {db_desc} that is most likely to explain a given feature. "
+        "Only choose from the numbered pages provided."
+    ),
 }
 
 
@@ -127,19 +137,35 @@ def feature_key(feature) -> str:
     return f"feature_{feature.get_sanitized_label()}"
 
 
-def _feature_schema(feature) -> dict:
-    """Property for one Feature: the selected options, how the system implements them, and sources."""
+def _feature_schema(feature, citations: bool = True) -> dict:
+    """Property for one Feature: the selected options, how the system implements them, and
+    (with *citations*) sources."""
     slugs = [opt.slug for opt in feature.options.all()]
     if feature.multivalued:
         options = {"type": "array", "items": {"type": "string", "enum": slugs}}
     else:
         options = {"type": "string", "enum": slugs}
     options["description"] = feature.description or feature.label
-    return {
+    schema = {
         "type": "object",
-        "required": ["options"],
-        "description": f"The system's {feature.label}.",
+        "required": ["evidence", "covered", "options"],
+        "description": f"The system's {feature.label}. Omit it if the sources do not cover it.",
         "properties": {
+            # First, so that the LLM looks for support before it selects options
+            "evidence": {
+                "type": "string",
+                "description": (
+                    "The sentence of the sources, copied word for word, that states which options "
+                    "this system itself uses. Empty if there is none."
+                ),
+            },
+            "covered": {
+                "type": "boolean",
+                "description": (
+                    "True only if the evidence directly states the selected options. False if they "
+                    "would be a guess, or if the evidence is about another system or feature."
+                ),
+            },
             "options": options,
             "description": {
                 "type": "string",
@@ -160,17 +186,22 @@ def _feature_schema(feature) -> dict:
             },
         },
     }
+    if not citations:
+        del schema["properties"]["citations"]
+    return schema
 
 
 def build_system_enrichment_tool(
     missing_fields: list[str],
     missing_features: list,
     attributes: list,
+    citations: bool = True,
 ) -> dict:
     """Return a save_enrichment tool schema scoped to missing fields and features.
 
     missing_features: list[Feature] with options prefetched
     attributes:       list[Attribute] with options prefetched
+    citations:        whether to ask for the URLs that support the answer
     """
     properties: dict = {}
 
@@ -194,9 +225,10 @@ def build_system_enrichment_tool(
 
     # Individual feature properties — flat keys, descriptions and option enums from the DB
     for feature in missing_features:
-        properties[feature_key(feature)] = _feature_schema(feature)
+        properties[feature_key(feature)] = _feature_schema(feature, citations)
 
-    properties["citations"] = _SYSTEM_CITATIONS_SCHEMA
+    if citations:
+        properties["citations"] = _SYSTEM_CITATIONS_SCHEMA
 
     return {
         "name": "save_enrichment",
@@ -383,6 +415,50 @@ def build_url_extraction_tool(
         "input_schema": {"type": "object", "properties": props},
     }
 
+
+# ---------------------------------------------------------------------------
+# Documentation page selection schemas (enrich_system --per-feature)
+# ---------------------------------------------------------------------------
+
+# Links and pages are identified by number so that the LLM cannot invent URLs
+# and its answer stays short.
+DOCS_CONTENTS_TOOL = {
+    "name": "save_docs_contents",
+    "description": "Save the table of contents of a database system's documentation.",
+    "input_schema": {
+        "type": "object",
+        "required": ["pages"],
+        "properties": {
+            "pages": {
+                "type": "array",
+                "description": "The links that are documentation pages, most useful first.",
+                "items": {
+                    "type": "object",
+                    "required": ["link", "title"],
+                    "properties": {
+                        "link": {"type": "integer", "description": "Number of the link."},
+                        "title": {"type": "string", "description": "Title of the page."},
+                    },
+                },
+            },
+        },
+    },
+}
+
+DOCS_PAGE_SELECTION_TOOL = {
+    "name": "select_docs_page",
+    "description": "Select the documentation page that best covers a feature.",
+    "input_schema": {
+        "type": "object",
+        "required": ["page"],
+        "properties": {
+            "page": {
+                "type": "integer",
+                "description": "Number of the best page, or 0 if none is likely to cover the feature.",
+            },
+        },
+    },
+}
 
 # ---------------------------------------------------------------------------
 # Documentation enrichment schema (Feature / Attribute descriptions)

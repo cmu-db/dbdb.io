@@ -4,6 +4,8 @@ import logging
 
 from django.conf import settings
 
+from dbdb.core.utils.log import TRACE
+
 from .base import BaseEnricher
 from .schema import get_system_prompt
 
@@ -25,7 +27,7 @@ class ChatGPTEnricher(BaseEnricher):
         self._last_model = model
         fn_name = tool_schema["name"]
         LOG.debug(f"Calling OpenAI model={model} function={fn_name}")
-        LOG.debug("Prompt:\n%s", user_prompt)
+        LOG.log(TRACE, "Prompt:\n%s", user_prompt)
         if dry_run:
             print(f"=== DRY RUN — OpenAI model={model} function={fn_name} ===")
             print(f"[SYSTEM]\n{get_system_prompt(fn_name, name=self._name, organization=self._organization)}\n")

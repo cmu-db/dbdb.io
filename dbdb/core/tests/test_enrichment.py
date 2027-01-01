@@ -798,6 +798,7 @@ class EnrichSystemReviseTextTestCase(TestCase):
         prompt = enricher.prompts[0]
         self.assertIn('## Missing Fields to Fill\nhistory', prompt)
         self.assertIn('## Rules for description and history', prompt)
+        self.assertIn('## Formatting rules for text', prompt)
         self.assertNotIn('(to revise)', prompt)
         self.assertNotIn('## How to revise existing text', prompt)
 
@@ -834,6 +835,7 @@ class EnrichSystemFeatureDetailsTestCase(TestCase):
         enricher, sf = self._run({'options': options, 'description': 'Ghostface uses it.',
                                   'citations': [self.cite.url]})
         self.assertIn('## How to fill each feature', enricher.prompts[0])
+        self.assertIn('## Formatting rules for text', enricher.prompts[0])
         self.assertEqual(list(sf.options.all()), [self.option])
         self.assertEqual(sf.description, 'Ghostface uses it.')
         self.assertEqual(list(sf.citations.all()), [self.cite])
@@ -925,3 +927,289 @@ class EnrichOrgRefreshAllFieldsTestCase(TestCase):
         self.assertIn('Missing fields: description', self.cmd.stdout.getvalue())
         self.org.refresh_from_db()
         self.assertEqual(self.org.description, 'A financial firm run by Raekwon.')
+
+
+_DOCS = 'https://docs.wutang.example/manual'
+_DOCS_HTML = """
+<nav><a href="/">Home</a></nav>
+<a href="/manual/indexes#btree"><img></a> <a href="/manual/indexes">Index
+ Structures</a>
+<a href="/manual/storage/">Storage</a>
+<a href="/manual/logging">Logging</a>
+<a href="/pricing">Pricing</a>
+<a href="/logo.png">Logo</a>
+<a href="https://shaolin.example/">Partner</a>
+<a href="mailto:rza@wutang.example">Mail</a>
+"""
+_INDEX_TEXT = 'Ghostface indexes are B+Trees. ' * 20
+
+
+class _DocsEnricher(BaseEnricher):
+    """Picks documentation pages by URL and fills each feature with its first option."""
+
+    def __init__(self, contents: list[str], choices: dict[str, str], no_options: bool = False):
+        self.contents = contents  # URL paths to put in the table of contents
+        self.choices = choices    # feature label -> URL path of its page
+        self.no_options = no_options
+        self.calls = []
+        self.schemas = []
+
+    @staticmethod
+    def _number(prompt: str, path: str) -> int:
+        for line in prompt.splitlines():
+            if line.endswith(f'| https://docs.wutang.example{path}'):
+                return int(line.split('.', 1)[0])
+        return 999  # not a link on the page
+
+    def prompts(self, tool_name: str) -> list[str]:
+        return [p for name, p in self.calls if name == tool_name]
+
+    def call_llm(self, user_prompt, tool_schema, model_override=None, dry_run=False):
+        self.calls.append((tool_schema['name'], user_prompt))
+        self.schemas.append(tool_schema['input_schema'])
+        if tool_schema['name'] == 'save_docs_contents':
+            return {'pages': [{'link': self._number(user_prompt, p), 'title': f'Title of {p}'}
+                              for p in self.contents]}
+        if tool_schema['name'] == 'select_docs_page':
+            label = user_prompt.split('## Feature: ')[1].split('\n')[0]
+            path = self.choices.get(label)
+            return {'page': self._number(user_prompt, path) if path else 0}
+        result = {'citations': [{'url': 'https://invented.example/', 'fields': []}]}
+        for key, schema in tool_schema['input_schema']['properties'].items():
+            if key.startswith('feature_'):
+                options = schema['properties']['options']
+                slug = (options.get('items') or options)['enum'][0]
+                result[key] = {'options': [] if self.no_options else [slug], 'description': 'It does.',
+                               'citations': ['https://invented.example/feature']}
+        return result
+
+
+@override_settings(DBDB_BOT_ACCOUNT='admin')
+class EnrichSystemDocsPagesTestCase(TestCase):
+    """--per-feature gives each feature the page of the docs_url that covers it best."""
+
+    fixtures = _FIXTURES
+
+    def setUp(self):
+        from dbdb.core.management.commands.enrich_system import _get_missing_features
+        self.system = System.objects.get(slug='sqlite')
+        self.current = SystemVersion.objects.get(system=self.system, is_current=True)
+        self.docs = CitationUrl.objects.create(url=_DOCS)
+        self.current.docs_url = self.docs
+        self.current.save(update_fields=['docs_url'])
+        self.features = [f for f in _get_missing_features(self.current) if f.options.exists()][:2]
+        self.pages = {
+            _DOCS: _DOCS_HTML,
+            f'{_DOCS}/indexes': f'<nav>Menu entry</nav><main>{_INDEX_TEXT}</main>',
+        }
+        self.redirects = {}
+        self.fetched = []
+        self.cmd = EnrichSystemCommand(stdout=StringIO(), stderr=StringIO())
+
+    def _fetch(self, url, **kwargs):
+        self.fetched.append(url)
+        url = self.redirects.get(url, url)
+        html = self.pages.get(url)
+        return {
+            'url': url, 'status-code': 200 if html else 404, 'content-type': 'text/html',
+            'content-length': None, 'title': 'Page title', 'etag': None, 'last-modified': None,
+            'cache-control': None, 'raw': html or '', 'text': html or '',
+            'status': CitationUrl.Status.VALID if html else CitationUrl.Status.DEAD,
+        }
+
+    def _run(self, contents=('/manual/indexes', '/manual/storage'), choices=None, features=1,
+             rendered='', no_options=False, **overrides):
+        self.features = self.features[:features]
+        if choices is None:
+            choices = {f.label: '/manual/indexes' for f in self.features}
+        enricher = _DocsEnricher(contents, choices, no_options)
+        opts = _options(**{'mode': 'enrich', 'per_feature': True,
+                           'fields': ','.join(f.slug for f in self.features), **overrides})
+        with patch.object(BaseEnricher, 'create', return_value=enricher), \
+             patch('dbdb.core.utils.citations.fetch_url_metadata', side_effect=self._fetch), \
+             patch('dbdb.core.utils.citations._get_html_page', return_value=rendered) as self.render, \
+             patch('dbdb.core.management.commands.enrich_system.GitHubCollector') as github:
+            github.return_value.get_readme.return_value = 'README of Raekwon'
+            SystemVersion.objects.filter(pk=self.current.pk).update(
+                sourcerepo_url=CitationUrl.objects.get_or_create(url='https://github.com/wutang/raekwon')[0])
+            self.current.refresh_from_db()
+            self.cmd._enrich_one(self.system, self.current, opts)
+        return enricher
+
+    def _saved(self, i=0):
+        return self.system.pending_version().features.get(feature=self.features[i])
+
+    def assertFallback(self, enricher):
+        prompt, = enricher.prompts('save_enrichment')
+        self.assertIn('README of Raekwon', prompt)
+        self.assertNotIn('Ghostface', prompt)
+
+    def test_page_given_to_llm_and_cited(self):
+        enricher = self._run()
+        prompt, = enricher.prompts('save_enrichment')
+        self.assertIn(_INDEX_TEXT.strip(), prompt)
+        self.assertNotIn('README', prompt)
+        self.assertNotIn('Menu entry', prompt)
+        self.assertEqual([c.url for c in self._saved().citations.all()], [f'{_DOCS}/indexes'])
+        self.assertEqual(self._saved().description, 'It does.')
+        self.assertFalse(CitationUrl.objects.filter(url='https://invented.example/').exists())
+
+    def test_no_citations_requested_for_chosen_page(self):
+        enricher = self._run()
+        prompt, = enricher.prompts('save_enrichment')
+        self.assertIn('Base your answer only on the page above', prompt)
+        self.assertNotIn("'citations'", prompt)
+        self.assertIn('## Formatting rules for text', prompt)
+        properties = enricher.schemas[-1]['properties']
+        self.assertNotIn('citations', properties)
+        self.assertNotIn('citations', next(iter(properties.values()))['properties'])
+
+    def test_feature_without_options_is_not_saved(self):
+        for choices in (None, {}):  # from a documentation page, and from the fallback
+            with self.subTest(choices=choices):
+                self._run(choices=choices, no_options=True)
+                pending = self.system.pending_version()
+                self.assertFalse(pending.features.filter(feature=self.features[0]).exists())
+                self.assertFalse(CitationUrl.objects.filter(url__startswith='https://invented.example/feature').exists())
+                pending.delete()
+
+    def test_uncovered_feature_has_no_selection(self):
+        from dbdb.core.management.commands.enrich_system import _feature_selection
+        answer = {'evidence': 'GZA uses B+Trees.', 'covered': True, 'options': ['btree'], 'description': 'It does.'}
+        self.assertEqual(_feature_selection(answer), (['btree'], 'It does.', []))
+        for change in ({'covered': False}, {'evidence': ' '}):
+            self.assertEqual(_feature_selection({**answer, **change}), ([], '', []))
+
+    def test_hint_when_documentation_is_not_used(self):
+        self._run(per_feature=False)
+        self.assertIn('add --per-feature', self.cmd.stdout.getvalue())
+
+    def test_contents_stored_without_fetching(self):
+        existing = CitationUrl.objects.create(url=f'{_DOCS}/storage/', last_title='Old title')
+        dead = CitationUrl.objects.create(url=f'{_DOCS}/logging', status=CitationUrl.Status.DEAD)
+        enricher = self._run(contents=['/manual/indexes', '/manual/storage', '/manual/logging', '/invented'],
+                             choices={})
+        links, = enricher.prompts('save_docs_contents')
+        self.assertIn('. Index Structures | https://docs.wutang.example/manual/indexes\n', links)
+        for absent in ('shaolin', 'mailto', 'logo.png', '#btree'):
+            self.assertNotIn(absent, links)
+        page = CitationUrl.objects.get(url=f'{_DOCS}/indexes')
+        self.assertEqual((page.last_title, page.status), ('Title of /manual/indexes', CitationUrl.Status.UNKNOWN))
+        existing.refresh_from_db()
+        self.assertEqual(existing.last_title, 'Old title')
+        self.assertFalse(CitationUrl.objects.filter(url__in=[f'{_DOCS}/storage', 'https://docs.wutang.example/pricing']).exists())
+        select, = enricher.prompts('select_docs_page')
+        self.assertIn(existing.url, select)
+        self.assertNotIn(dead.url, select)
+        self.assertEqual([u for u in self.fetched if u.startswith(_DOCS)], [_DOCS])
+
+    @override_settings(DBDB_ENRICHMENT_DOCS_MAX_PAGES=1)
+    def test_contents_are_capped(self):
+        enricher = self._run(choices={})
+        self.assertNotIn('/manual/storage', enricher.prompts('select_docs_page')[0])
+
+    def test_page_shared_by_features_is_fetched_once(self):
+        self._run(features=2)
+        for i in range(2):
+            self.assertEqual([c.url for c in self._saved(i).citations.all()], [f'{_DOCS}/indexes'])
+        self.assertEqual(self.fetched.count(f'{_DOCS}/indexes'), 1)
+
+    def test_docs_url_itself_can_be_cited(self):
+        self.pages[_DOCS] = _DOCS_HTML + f'<a href="#top">Top</a><main>{_INDEX_TEXT}</main>'
+        self._run(contents=['/manual'], choices={self.features[0].label: '/manual'})
+        self.assertEqual(list(self._saved().citations.all()), [self.docs])
+
+    def test_redirected_pages_are_merged(self):
+        docs = CitationUrl.objects.create(url='https://docs.wutang.example/latest')
+        page = CitationUrl.objects.create(url='https://docs.wutang.example/latest/indexes')
+        self.redirects = {_DOCS: docs.url, f'{_DOCS}/indexes': page.url}
+        self.pages = {docs.url: _DOCS_HTML, page.url: self.pages[f'{_DOCS}/indexes']}
+        self._run()
+        self.assertEqual(self.system.pending_version().docs_url, docs)
+        self.assertEqual(list(self._saved().citations.all()), [page])
+
+    def test_page_rendered_when_html_has_no_links(self):
+        self.pages[_DOCS] = '<div id="app"></div>'
+        enricher = self._run(rendered=_DOCS_HTML)
+        self.assertEqual(len(enricher.prompts('select_docs_page')), 1)
+        self.assertEqual(self.render.call_count, 1)
+
+    def test_fallback_without_docs_url(self):
+        SystemVersion.objects.filter(pk=self.current.pk).update(docs_url=None)
+        enricher = self._run()
+        self.assertFallback(enricher)
+        self.assertEqual(len(enricher.calls), 1)
+
+    def test_fallback_with_empty_contents(self):
+        self.assertFallback(self._run(contents=[]))
+
+    def test_fallback_when_no_page_selected(self):
+        self.assertFallback(self._run(choices={}))
+
+    def test_fallback_when_page_cannot_be_fetched(self):
+        self.assertFallback(self._run(choices={f.label: '/manual/storage' for f in self.features}))
+
+    def test_dry_run_creates_no_pages(self):
+        enricher = self._run(dry_run=True)
+        self.assertEqual([name for name, _ in enricher.calls], ['save_docs_contents', 'save_enrichment'])
+        self.assertFalse(CitationUrl.objects.filter(url__startswith=f'{_DOCS}/').exists())
+
+    def test_mapping_logged(self):
+        with self.assertLogs('dbdb', 'DEBUG') as logs:
+            self._run(features=2, choices={self.features[0].label: '/manual/indexes'})
+        output = '\n'.join(logs.output)
+        # Once when decided and once in the summary
+        self.assertEqual(output.count(f'{self.features[0].slug} -> {_DOCS}/indexes (Page title)'), 2)
+        self.assertEqual(output.count(f'{self.features[1].slug} -> fallback (no page selected)'), 2)
+        self.assertIn('5 collected, 2 selected by the LLM, 2 kept, 0 dropped', output)
+
+
+class SiteLinksTestCase(TestCase):
+    """Only links to the documentation's own site are collected."""
+
+    def _links(self, base, *hrefs):
+        from dbdb.core.utils.citations import collect_page_links
+        return [u for u, _ in collect_page_links(''.join(f'<a href="{h}">x</a>' for h in hrefs), base)]
+
+    def test_code_host_limited_to_repository(self):
+        self.assertEqual(
+            self._links('https://github.com/wutang/gza', '/wutang/gza/wiki', '/wutang/odb', '/pricing'),
+            ['https://github.com/wutang/gza/wiki'])
+
+    def test_shared_hosting_domains_are_separate_sites(self):
+        self.assertEqual(
+            self._links('https://gza.readthedocs.io/en/', 'storage.html', 'https://rza.readthedocs.io/'),
+            ['https://gza.readthedocs.io/en/storage.html'])
+
+
+class DebugLevelTestCase(TestCase):
+    """--debug leaves out prompts and page contents; --debug --debug shows them."""
+
+    def _output(self, *flags):
+        import logging
+        from types import SimpleNamespace
+        from dbdb.core.management.base import DbdbBaseCommand
+        from dbdb.core.utils import spam
+
+        class Command(DbdbBaseCommand):
+            def handle(self, *args, **options):
+                spam._run_prompt('system', '<html>Inspectah Deck</html>', 'model', 0.0)
+
+        logger = logging.getLogger('dbdb')
+        self.addCleanup(logger.setLevel, logger.level)
+        stream = StringIO()
+        handler = logging.StreamHandler(stream)
+        logger.addHandler(handler)
+        self.addCleanup(logger.removeHandler, handler)
+        answer = SimpleNamespace(message=SimpleNamespace(content='false'))
+        with patch('dbdb.core.utils.spam.chat', return_value=answer):
+            call_command(Command(), *flags)
+        return stream.getvalue()
+
+    def test_debug_hides_page_contents(self):
+        output = self._output('--debug')
+        self.assertIn("answer='false'", output)
+        self.assertNotIn('Inspectah Deck', output)
+
+    def test_repeated_debug_shows_page_contents(self):
+        self.assertIn('Inspectah Deck', self._output('--debug', '--debug'))

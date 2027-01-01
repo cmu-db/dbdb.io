@@ -13,6 +13,7 @@ from urllib.parse import (
     quote,
     unquote,
     urlencode,
+    urljoin,
     urlsplit,
     urlunsplit,
 )
@@ -970,11 +971,28 @@ def crawl_citation_url(
     """Fetch text for one CitationUrl, using cached content when fresh enough.
 
     Returns the page text, or None if the URL should be skipped / has no text.
-    *recrawl_cutoff* is a timezone-aware datetime; URLs last checked at or after
-    that cutoff reuse cached content instead of making a new HTTP request.
+    See crawl_citation() for *recrawl_cutoff*.
     """
-    from dbdb.core.models import CitationUrlContent
+    _, content = crawl_citation(citation, system=system, recrawl_cutoff=recrawl_cutoff,
+                                skip_spamcheck=skip_spamcheck)
+    return (content.text or None) if content else None
 
+
+def crawl_citation(
+    citation: CitationUrl,
+    *,
+    system: "System | None" = None,
+    recrawl_cutoff,
+    skip_spamcheck: bool = False,
+) -> tuple[CitationUrl, CitationUrlContent | None]:
+    """Fetch the content of one CitationUrl, using cached content when fresh enough.
+
+    Returns (surviving citation, content). The surviving citation differs from
+    *citation*, which is then deleted, if the URL redirects to one that already
+    has a CitationUrl. The content is None if the URL should be skipped or has
+    no text. *recrawl_cutoff* is a timezone-aware datetime; URLs last checked at
+    or after that cutoff reuse cached content instead of making a new HTTP request.
+    """
     if citation.last_checked and citation.last_checked >= recrawl_cutoff:
         if citation.status in (
             CitationUrl.Status.SPAM,
@@ -982,20 +1000,113 @@ def crawl_citation_url(
             CitationUrl.Status.IGNORE,
         ):
             LOG.warning(f"{citation} status is {citation.status}. Skipping...")
-            return None
+            return citation, None
         try:
             content = citation.content
-            if content.text:
+            if content.text or content.raw:
                 LOG.info(f"  Using cached content for {citation.url}")
-                return content.text
+                return citation, content
         except CitationUrlContent.DoesNotExist:
             pass
 
     LOG.info(f"  Crawling {citation.url} [skip_spamcheck={skip_spamcheck}]")
-    _citation, result = process_citation_url(citation, system=system, skip_spamcheck=skip_spamcheck)
-    if result and _citation.status == CitationUrl.Status.VALID:
-        return result.get('text') or None
-    return None
+    citation_id = citation.pk
+    survivor, result = process_citation_url(citation, system=system, skip_spamcheck=skip_spamcheck)
+    if survivor.pk != citation_id:
+        # Merged into an existing CitationUrl, which may have its own cached content
+        return crawl_citation(survivor, system=system, recrawl_cutoff=recrawl_cutoff,
+                              skip_spamcheck=skip_spamcheck)
+    if survivor.status == CitationUrl.Status.VALID and (result.get('raw') or result.get('text')):
+        return survivor, CitationUrlContent.objects.get(citation=survivor)
+    return survivor, None
+
+
+# Sites that host many projects, where only the project's own pages are its documentation
+CODE_HOSTS = {'github.com', 'gitlab.com', 'bitbucket.org', 'codeberg.org'}
+# Linked files that cannot be read as documentation pages
+SKIP_LINK_EXTENSIONS = ('.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.ico', '.css', '.js', '.json',
+                        '.xml', '.zip', '.gz', '.tgz', '.bz2', '.xz', '.exe', '.dmg', '.jar', '.mp4')
+# A page with less text (or fewer links) than this is probably rendered by JavaScript
+MIN_PAGE_TEXT_CHARS = 200
+MIN_PAGE_LINKS = 5
+
+
+def _site_key(url: str) -> tuple[str, ...]:
+    """What the pages of one documentation site have in common: the registered
+    domain (rza.github.io and gza.github.io differ), or the repository on a code host."""
+    parts = urlsplit(url)
+    host = (parts.hostname or '').removeprefix('www.')
+    if host in CODE_HOSTS:
+        return (host, *[p.lower() for p in parts.path.split('/') if p][:2])
+    ext = tldextract.extract(url, include_psl_private_domains=True)
+    # No suffix: an IP address or an unknown top-level domain
+    return (ext.domain, ext.suffix) if ext.suffix else (host,)
+
+
+def collect_page_links(html: str, base_url: str) -> list[tuple[str, str]]:
+    """The distinct (normalized URL, link text) links in *html* to pages of the same site, without fragments."""
+    soup = BeautifulSoup(html, 'html.parser')
+    base = soup.find('base', href=True)
+    if base:
+        base_url = urljoin(base_url, base['href'])
+    site = _site_key(base_url)
+    links: dict[str, str] = {}
+    for a in soup.find_all('a', href=True):
+        try:
+            url = urljoin(base_url, a['href'].strip())
+            if not url.startswith(('http://', 'https://')) or _site_key(url) != site:
+                continue
+            url = normalize_url(url.split('#', 1)[0])
+        except ValueError:
+            continue  # malformed link
+        if urlsplit(url).path.lower().endswith(SKIP_LINK_EXTENSIONS):
+            continue
+        text = re.sub(r'\s+', ' ', a.get_text(' ')).strip()
+        # Keep the first link that has a text (e.g. not an icon)
+        if not links.get(url):
+            links[url] = text
+    return list(links.items())
+
+
+def get_citation_links(citation: CitationUrl, content: CitationUrlContent) -> list[tuple[str, str]]:
+    """collect_page_links() of a crawled page, rendering it if its stored HTML has almost no links."""
+    links = collect_page_links(content.raw, citation.url)
+    if len(links) < MIN_PAGE_LINKS and _is_html(citation):
+        rendered = collect_page_links(_get_html_page(citation.url) or '', citation.url)
+        if len(rendered) > len(links):
+            return rendered
+    return links
+
+
+def _is_html(citation: CitationUrl) -> bool:
+    return citation.last_contenttype in (None, 'text/html', 'application/xhtml+xml')
+
+
+def _extract_main_text(html: str) -> str:
+    """The text of the main content of *html*, without menus, sidebars, and footers."""
+    soup = BeautifulSoup(html, 'html.parser')
+    for tag in soup.find_all(['script', 'style', 'noscript', 'nav', 'aside', 'footer']):
+        tag.decompose()
+
+    def text_of(tag) -> str:
+        return re.sub(r'\s+', ' ', tag.get_text(' ')).strip()
+
+    main = max((text_of(t) for t in soup.select('main, article, [role=main]')), key=len, default='')
+    return main if len(main) >= MIN_PAGE_TEXT_CHARS else text_of(soup)
+
+
+def get_citation_main_text(citation: CitationUrl, content: CitationUrlContent, max_chars: int) -> str:
+    """
+    The main text of a crawled page, up to *max_chars*. Unlike content.text it is
+    not cut at TEXT_CONTENT_MAX_CHARS and leaves out the navigation. A page whose
+    stored HTML has almost no text is rendered.
+    """
+    if not _is_html(citation):
+        return (content.raw or content.text)[:max_chars]
+    text = _extract_main_text(content.raw) if content.raw else content.text
+    if len(text) < MIN_PAGE_TEXT_CHARS:
+        text = max(text, _extract_main_text(_get_html_page(citation.url) or ''), key=len)
+    return text[:max_chars]
 
 
 def get_systems(c: CitationUrl,

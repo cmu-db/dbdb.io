@@ -822,6 +822,15 @@ class HomeTestCase(TestCase):
         self.assertEqual(response.status_code, 200)
         return
 
+    def test_spotlight_description_is_plain_text(self):
+        system = System.objects.create(name='Raekwon DB', slug='raekwon-db', spotlight_enabled=True)
+        SystemVersion.objects.create(
+            system=system, ver=1, is_current=True, approved=True, creator=get_user_model().objects.first(),
+            description='**Raekwon DB** runs `SELECT` if a < b & c.\n\nSee [the docs](https://raekwon.example/).',
+        )
+        response = self.client.get(reverse('home'))
+        self.assertContains(response, '<p>Raekwon DB runs SELECT if a &lt; b &amp; c. See the docs.</p>')
+
     def test_buttons_hiden_when_not_authenticated(self):
         response = self.client.get(reverse('home'))
         self.assertNotContains(

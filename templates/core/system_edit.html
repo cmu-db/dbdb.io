@@ -596,6 +596,26 @@
 
 </script>
 
+{% if not system.pk %}
+<script>
+// New system: fill in the slug from the name until the slug is edited by hand.
+// Clearing the slug turns this back on.
+(function () {
+    const nameInput = document.getElementById('id_name');
+    const slugInput = document.getElementById('id_slug');
+    const slugFromName = () => convertToSlug(nameInput.value).slice(0, slugInput.maxLength).replace(/-+$/, '');
+
+    // The form may be pre-filled from a suggestion, or shown again with errors
+    let auto = slugInput.value === '' || slugInput.value === slugFromName();
+    const update = () => { if (auto) slugInput.value = slugFromName(); };
+
+    nameInput.addEventListener('input', update);
+    slugInput.addEventListener('input', () => { auto = slugInput.value === ''; });
+    update();
+}());
+</script>
+{% endif %}
+
 <script>
 (function () {
     const form      = document.getElementById('edit-form');

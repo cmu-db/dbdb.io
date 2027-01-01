@@ -1278,6 +1278,17 @@ table.rtable tbody tr:hover .r-name { color: var(--accent); }
 .page-title h1 {
   font-family: var(--serif); font-weight: 600; letter-spacing: -0.02em; line-height: 1; margin: 0;
   font-size: clamp(2.6rem, 7vw, 4.6rem); color: var(--ink);
+  min-width: 0; overflow-wrap: break-word; /* last resort for a word wider than the page */
+}
+/* Entry pages: size the title by its own column, which is narrowed by the sidebar, so that a
+   long name (about 16 letters) fits beside the factbox. In a narrow column, the Edit button
+   moves below the title if there is no room next to it. */
+.entry-mobile > .page-title,
+.entry-sidebar ~ .page-title { container: entry-title / inline-size; }
+.entry-mobile > .page-title h1,
+.entry-sidebar ~ .page-title h1 { font-size: clamp(1.6rem, 11.8cqi, 4.6rem); }
+@container entry-title (width < 44rem) {
+  .page-title > .d-flex { flex-wrap: wrap; row-gap: .5rem !important; } /* over Bootstrap's gap-3 */
 }
 .page-title .sub {
   font-family: var(--serif); font-style: italic; font-size: 1.1rem; color: var(--ink-soft); margin: .7rem 0 0;
@@ -1677,7 +1688,9 @@ div.systems-extra { margin-top: 20px; }
 a.activity-level-link:hover .activity-level { filter: brightness(1.2); }
 
 /* 52-week commit sparkline in the factbox (templates/components/_activity_sparkline.html) */
-.activity-spark { vertical-align: middle; overflow: visible; }
+/* Scales down (keeping its aspect ratio) when the factbox column is narrower than the sparkline */
+.activity-spark { vertical-align: middle; overflow: visible; min-width: 0; max-width: 100%; height: auto; }
+.activity-spark-link { min-width: 0; }
 .activity-spark rect { fill: var(--chart-1); }
 .activity-spark-base { stroke: var(--chart-grid); stroke-width: 1; }
 a.activity-spark-link:hover .activity-spark rect { fill: var(--accent-2); }

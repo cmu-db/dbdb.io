@@ -12,7 +12,9 @@ from django.contrib.flatpages.admin import FlatPageAdmin
 from django.contrib.flatpages.models import FlatPage
 from django.contrib.postgres.forms import SimpleArrayField
 from django.db.models import Count
+from django.db.models.functions import Coalesce
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 
 # local imports
@@ -591,13 +593,43 @@ class SystemACLAdmin(admin.ModelAdmin):
     list_filter = ['created']
     readonly_fields=('created', 'modified')
 
+class SuggestionCompletedFilter(admin.SimpleListFilter):
+    """Shows only uncompleted suggestions unless another choice is selected."""
+    title = 'completed'
+    parameter_name = 'completed'
+
+    def lookups(self, request, model_admin):
+        return [('no', 'No'), ('yes', 'Yes'), ('all', 'All')]
+
+    def value(self):
+        return super().value() or 'no'
+
+    def choices(self, changelist):
+        # Skip Django's own "All", which clears the parameter and so means "No" here
+        choices = super().choices(changelist)
+        next(choices)
+        yield from choices
+
+    def queryset(self, request, queryset):
+        if self.value() == 'all':
+            return queryset
+        return queryset.filter(completed=self.value() == 'yes')
+
+
 @admin.register(SystemSuggestion)
 class SystemSuggestionAdmin(admin.ModelAdmin):
-    list_display = ('name', 'system_url', 'email', 'is_my_system', 'created', 'approved_at', 'system', 'create_entry_button')
-    list_filter = ['is_my_system', 'created', 'approved_at']
+    list_display = ('name', 'system_url', 'email', 'is_my_system', 'created', 'approved_at', 'system', 'completed', 'create_entry_button')
+    list_filter = [SuggestionCompletedFilter, 'is_my_system', 'created', 'approved_at']
     search_fields = ('name', 'email', 'system_url')
     readonly_fields = ('created', 'modified')
     ordering = ('-created',)
+    actions = ['mark_completed']
+
+    @admin.action(description='Mark as completed', permissions=['change'])
+    def mark_completed(self, request, queryset):
+        # update() bypasses SystemSuggestion.save(), which sets approved_at
+        updated = queryset.update(completed=True, approved_at=Coalesce('approved_at', timezone.now()))
+        self.message_user(request, f"Marked {updated} suggestion(s) as completed.")
 
     @admin.display(description='Action')
     def create_entry_button(self, obj):

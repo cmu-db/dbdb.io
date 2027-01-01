@@ -275,6 +275,8 @@ DBDB_AUTOCOMPLETE_SYSTEM_NUM_ENTRIES        = 10
 # LLM prompt truncation limits for the enrichment commands
 DBDB_ENRICHMENT_CRAWLED_CHARS  = 3000   # per crawled page excerpt passed to LLM prompts
 DBDB_ENRICHMENT_HOMEPAGE_CHARS = 8000   # full homepage HTML passed for URL extraction
+DBDB_ENRICHMENT_DOCS_CHARS     = 60000  # main text of the documentation page chosen for a feature
+DBDB_ENRICHMENT_DOCS_MAX_PAGES = 200    # pages kept from a system's documentation table of contents
 
 # Repository scanning (collect_repo_info management command)
 DBDB_SOURCEREPO_DIRECTORY = env('DBDB_SOURCEREPO_DIRECTORY', default='/tmp/dbdb/')
