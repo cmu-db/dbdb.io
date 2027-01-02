@@ -1517,8 +1517,6 @@ ins.diff-ins { text-decoration: none; border-radius: 2px; padding: 0 2px; }
 .suggest-error { font-size: .78rem; color: var(--accent); margin-top: .3rem; }
 
 /* system-edit form helpers */
-.md-textarea textarea { height: 8em; resize: vertical; }
-.multi-select select { font-size: 0.85em; }
 .edit-savebox { position: static; width: 100%; margin-top: 2rem; }
 @media (width >= 48rem) {
   .edit-savebox { position: fixed; top: 5.5rem; right: 2rem; width: 20rem; margin-top: 0; z-index: 99; }
