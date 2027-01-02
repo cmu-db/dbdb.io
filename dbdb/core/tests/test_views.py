@@ -822,6 +822,19 @@ class HomeTestCase(TestCase):
         self.assertEqual(response.status_code, 200)
         return
 
+    def test_most_recent_skips_systems_without_current_version(self):
+        creator = get_user_model().objects.first()
+        live = System.objects.create(name='Raekwon DB', slug='raekwon-db')
+        SystemVersion.objects.create(system=live, ver=1, creator=creator)
+        System.objects.create(name='Ghostface DB', slug='ghostface-db')
+        pending = System.objects.create(name='Inspectah DB', slug='inspectah-db')
+        SystemVersion.objects.create(system=pending, ver=1, creator=creator)
+        pending.versions.update(is_current=False, approved=False)
+
+        response = self.client.get(reverse('home'))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['most_recent'], [live])
+
     def test_spotlight_description_is_plain_text(self):
         system = System.objects.create(name='Raekwon DB', slug='raekwon-db', spotlight_enabled=True)
         SystemVersion.objects.create(

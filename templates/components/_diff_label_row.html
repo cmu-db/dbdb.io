@@ -1,0 +1,4 @@
+{# Label row above each section of the version comparison table. Only shown below lg, where the label column is hidden. #}
+<tr class="d-lg-none {% if changed %}diff-changed{% else %}diff-unchanged{% endif %}">
+    <th colspan="2" scope="colgroup" class="diff-label-row">{{ label }}</th>
+</tr>

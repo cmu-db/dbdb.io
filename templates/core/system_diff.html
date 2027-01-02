@@ -51,7 +51,7 @@
     </colgroup>
     <thead>
         <tr>
-            <th></th>
+            <th class="d-none d-lg-table-cell"></th>
             <th>
                 <div class="diff-version-header">
                     <a href="{{ v1.get_absolute_url }}">
@@ -81,12 +81,16 @@
     <tbody>
 
     {% for diff in diffs %}
+    {% if diff.type != 'features' %}
+    {% include 'components/_diff_label_row.html' with label=diff.label changed=diff.changed only %}
+    {% endif %}
 
     {# ── Features block ── #}
     {% if diff.type == 'features' %}
     {% for fd in diff.feature_diffs %}
+    {% include 'components/_diff_label_row.html' with label=fd.name changed=fd.changed only %}
     <tr class="{% if fd.changed %}diff-changed{% else %}diff-unchanged{% endif %}">
-        <td class="diff-label ps-3">{{ fd.name }}</td>
+        <td class="diff-label d-none d-lg-table-cell ps-3">{{ fd.name }}</td>
 
         {# v1 column #}
         <td>
@@ -145,13 +149,13 @@
         </td>
     </tr>
     {% empty %}
-    <tr><td class="diff-label"></td><td colspan="2" class="text-muted">No feature data.</td></tr>
+    <tr><td class="diff-label d-none d-lg-table-cell"></td><td colspan="2" class="text-muted">No feature data.</td></tr>
     {% endfor %}
 
     {# ── Acquisitions ── #}
     {% elif diff.type == 'acquisitions' %}
     <tr class="{% if diff.changed %}diff-changed{% else %}diff-unchanged{% endif %}">
-        <td class="diff-label">{{ diff.label }}</td>
+        <td class="diff-label d-none d-lg-table-cell">{{ diff.label }}</td>
         <td>
             {% for item in diff.v1_val %}
             <div class="small">
@@ -172,7 +176,7 @@
     {# ── Set / M2M ── #}
     {% elif diff.type == 'set' %}
     <tr class="{% if diff.changed %}diff-changed{% else %}diff-unchanged{% endif %}">
-        <td class="diff-label">{{ diff.label }}</td>
+        <td class="diff-label d-none d-lg-table-cell">{{ diff.label }}</td>
         <td>
             {% if diff.v1_val %}
             <div class="diff-badges">
@@ -196,7 +200,7 @@
     {# ── Text fields (inline word diff) — citations rendered inside same row ── #}
     {% elif diff.type == 'text' %}
     <tr class="{% if diff.changed %}diff-changed{% else %}diff-unchanged{% endif %}">
-        <td class="diff-label">{{ diff.label }}</td>
+        <td class="diff-label d-none d-lg-table-cell">{{ diff.label }}</td>
         <td>
             {% if diff.v1_val %}
             <div class="diff-col-text">{% if diff.v1_html %}{{ diff.v1_html|safe }}{% else %}{{ diff.v1_val }}{% endif %}</div>
@@ -227,7 +231,7 @@
     {# ── Scalar fields — citations rendered inside same row when present ── #}
     {% elif diff.type == 'scalar' %}
     <tr class="{% if diff.changed %}diff-changed{% else %}diff-unchanged{% endif %}">
-        <td class="diff-label">{{ diff.label }}</td>
+        <td class="diff-label d-none d-lg-table-cell">{{ diff.label }}</td>
         <td>
             {% if diff.v1_val %}<span>{{ diff.v1_val }}</span>{% else %}<span class="text-muted">&mdash;</span>{% endif %}
             {% if diff.citations.v1_items %}
@@ -254,7 +258,7 @@
     {# ── URL fields ── #}
     {% elif diff.type == 'url' %}
     <tr class="{% if diff.changed %}diff-changed{% else %}diff-unchanged{% endif %}">
-        <td class="diff-label">{{ diff.label }}</td>
+        <td class="diff-label d-none d-lg-table-cell">{{ diff.label }}</td>
         <td>
             {% if diff.v1_val %}<a href="{{ diff.v1_val }}" target="_blank" rel="noopener" class="diff-cite-url">{{ diff.v1_val|urldecode }}</a>{% else %}<span class="text-muted">&mdash;</span>{% endif %}
         </td>
@@ -266,7 +270,7 @@
     {# ── Twitter handle link ── #}
     {% elif diff.type == 'twitter' %}
     <tr class="{% if diff.changed %}diff-changed{% else %}diff-unchanged{% endif %}">
-        <td class="diff-label">{{ diff.label }}</td>
+        <td class="diff-label d-none d-lg-table-cell">{{ diff.label }}</td>
         <td>
             {% if diff.v1_val %}<a href="{{ diff.v1_url }}" target="_blank" rel="noopener" class="diff-cite-url"><i class="fa-brands fa-twitter me-1"></i>{{ diff.v1_val }}</a>{% else %}<span class="text-muted">&mdash;</span>{% endif %}
         </td>
@@ -278,7 +282,7 @@
     {# ── Image fields ── #}
     {% elif diff.type == 'image' %}
     <tr class="{% if diff.changed %}diff-changed{% else %}diff-unchanged{% endif %}">
-        <td class="diff-label">{{ diff.label }}</td>
+        <td class="diff-label d-none d-lg-table-cell">{{ diff.label }}</td>
         <td>
             {% if diff.v1_url %}<img src="{{ diff.v1_url }}" class="diff-logo-img" alt="v1 logo">{% else %}<span class="text-muted">&mdash;</span>{% endif %}
         </td>
