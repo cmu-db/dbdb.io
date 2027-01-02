@@ -1435,7 +1435,7 @@ ins { background: var(--diff-ins-bg); color: var(--diff-ins-fg); }
                            overflow-wrap: break-word; }
 .diff-table tr.diff-changed td { background: color-mix(in srgb, var(--tint) 60%, transparent); }
 .diff-table tr.diff-changed .diff-label { background: color-mix(in srgb, var(--tint) 60%, transparent); }
-.diff-table .diff-label-row { background: var(--ink); color: var(--paper); }
+.diff-table .diff-label-row { background: var(--rule); color: var(--ink); }
 @media (width < 62rem) {  /* below Bootstrap's lg breakpoint; Bootstrap has no display utility for <col> */
   .diff-col-label { display: none; }
 }
