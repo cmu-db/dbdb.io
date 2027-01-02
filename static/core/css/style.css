@@ -1435,6 +1435,10 @@ ins { background: var(--diff-ins-bg); color: var(--diff-ins-fg); }
                            overflow-wrap: break-word; }
 .diff-table tr.diff-changed td { background: color-mix(in srgb, var(--tint) 60%, transparent); }
 .diff-table tr.diff-changed .diff-label { background: color-mix(in srgb, var(--tint) 60%, transparent); }
+.diff-table .diff-label-row { background: var(--ink); color: var(--paper); }
+@media (width < 62rem) {  /* below Bootstrap's lg breakpoint; Bootstrap has no display utility for <col> */
+  .diff-col-label { display: none; }
+}
 .diff-table tr.diff-citations td { background: var(--surface-2); font-size: .78rem; }
 .diff-table tr.diff-citations .diff-label { font-weight: 400; font-style: italic; padding-left: 1.5rem; }
 .diff-col-text { font-family: var(--mono); font-size: .8rem; white-space: pre-wrap; word-break: break-word; }
